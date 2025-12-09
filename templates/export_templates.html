@@ -1,0 +1,316 @@
+{% extends "base.html" %}
+
+{% block title %}导出模板管理 - 库存系统{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>导出模板管理</h1>
+    </div>
+
+    <!-- 错误信息显示 -->
+    {% if error %}
+    <div class="alert alert-danger" role="alert">
+        <span class="glyphicon glyphicon-exclamation-sign" aria-hidden="true"></span>
+        <span class="sr-only">错误:</span>
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <!-- 成功信息显示 -->
+    {% if message %}
+    <div class="alert alert-success" role="alert">
+        <span class="glyphicon glyphicon-ok-sign" aria-hidden="true"></span>
+        <span class="sr-only">成功:</span>
+        {{ message }}
+    </div>
+    {% endif %}
+
+    <div class="row">
+        <div class="col-md-12">
+            <!-- 操作按钮 -->
+            <div class="actions">
+                <a href="{{ url_for('export_template_edit') }}" class="btn btn-primary">
+                    <span class="glyphicon glyphicon-plus"></span> 新建模板
+                </a>
+            </div>
+            <div class="table-responsive">
+                <!-- 操作功能颜色说明 -->
+                <div class="action-description" style="margin-bottom: 10px; font-size: 12px; color: #666;">
+                    <span class="label label-info">青色</span>：查看模板 | 
+                    <span class="label label-danger">红色</span>：删除模板
+                </div>
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>模板名称</th>
+                            <th>描述</th>
+                            <th>创建时间</th>
+                            <th>更新时间</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="templatesTableBody">
+                        <!-- 模板列表将通过AJAX动态加载 -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- 模板详细信息展示区域 -->
+            <div id="templateDetailContainer" class="panel panel-default" style="display: none;">
+                <div class="panel-heading">
+                    <h3 class="panel-title">模板详细信息</h3>
+                    <button type="button" class="close" onclick="hideTemplateDetail()" aria-label="Close">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="panel-body">
+                    <div id="templateDetailContent">
+                        <!-- 模板详细信息将通过JavaScript动态加载 -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+// 页面加载完成后初始化
+$(document).ready(function() {
+    loadTemplates();
+});
+
+// 加载模板列表
+function loadTemplates() {
+    $.ajax({
+        url: '/api/export/templates',
+        type: 'GET',
+        dataType: 'json',
+        success: function(response) {
+            if (response.success) {
+                renderTemplatesTable(response.templates);
+            } else {
+                showAlert('获取模板列表失败: ' + response.error, 'danger');
+            }
+        },
+        error: function(xhr, status, error) {
+            showAlert('获取模板列表失败: ' + error, 'danger');
+        }
+    });
+}
+
+// 渲染模板列表
+function renderTemplatesTable(templates) {
+    var body = $('#templatesTableBody');
+    
+    if (templates.length === 0) {
+        body.html('<tr><td colspan="6" class="text-center"><p>暂无导出模板</p><p>点击"新建模板"按钮创建第一个导出模板</p></td></tr>');
+        return;
+    }
+    
+    body.empty();
+    
+    templates.forEach(function(template) {
+        var row = $('<tr></tr>');
+        
+        row.append('<td>' + template.id + '</td>');
+        row.append('<td>' + template.name + '</td>');
+        row.append('<td>' + (template.description || '无') + '</td>');
+        row.append('<td>' + template.created_time + '</td>');
+        row.append('<td>' + template.updated_time + '</td>');
+        
+        var actions = $('<td></td>');
+        
+        // 查看按钮
+        var viewBtn = $('<button class="btn btn-sm btn-info" title="查看模板详情"></button>');
+        viewBtn.html('<span class="glyphicon glyphicon-eye-open"></span>');
+        viewBtn.on('click', function() { viewTemplateDetail(template.id); });
+        actions.append(viewBtn);
+        
+        // 删除按钮
+        var deleteBtn = $('<button class="btn btn-sm btn-danger" title="删除模板"></button>');
+        deleteBtn.html('<span class="glyphicon glyphicon-trash"></span>');
+        deleteBtn.on('click', function() { deleteTemplate(template.id); });
+        actions.append(deleteBtn);
+        
+        row.append(actions);
+        body.append(row);
+    });
+}
+
+// 打开新建模板模态框 - 已不再使用，改为跳转到单独页面
+        function openCreateTemplateModal() {
+            window.location.href = '/export/templates/edit';
+        }
+
+// 查看模板详细信息
+function viewTemplateDetail(templateId) {
+    console.log('查看模板详情:', templateId);
+    $.ajax({
+        url: '/api/export/templates/' + templateId,
+        type: 'GET',
+        dataType: 'json',
+        success: function(response) {
+            console.log('获取模板详情成功:', response);
+            if (response.success) {
+                displayTemplateDetail(response.template);
+            } else {
+                showAlert('获取模板详细信息失败: ' + response.error, 'danger');
+            }
+        },
+        error: function(xhr, status, error) {
+            console.log('获取模板详情失败:', xhr, status, error);
+            showAlert('获取模板详细信息失败: ' + error, 'danger');
+        }
+    });
+}
+
+// 获取所有台账模板信息
+function getAllLedgerTemplates() {
+    var ledgerTemplates = {};
+    
+    $.ajax({
+        url: '/api/ledger/templates',
+        type: 'GET',
+        async: false,  // 同步请求，确保在使用前获取到数据
+        success: function(response) {
+            if (response.success) {
+                response.templates.forEach(function(template) {
+                    ledgerTemplates[template.id] = template.name;
+                });
+            }
+        },
+        error: function(xhr, status, error) {
+            console.error('获取台账模板信息失败:', error);
+        }
+    });
+    
+    return ledgerTemplates;
+}
+
+// 显示模板详细信息
+function displayTemplateDetail(template) {
+    var content = $('#templateDetailContent');
+    var config = template.config || {};
+    var ledgerTemplates = getAllLedgerTemplates();
+    
+    var html = `
+        <div class="row">
+            <div class="col-md-6">
+                <h4>基本信息</h4>
+                <p><strong>模板ID:</strong> ${template.id}</p>
+                <p><strong>模板名称:</strong> ${template.name}</p>
+                <p><strong>描述:</strong> ${template.description || '无'}</p>
+                <p><strong>创建时间:</strong> ${template.created_time}</p>
+                <p><strong>更新时间:</strong> ${template.updated_time}</p>
+            </div>
+            <div class="col-md-6">
+                <h4>导出配置</h4>
+                ${config.sheets && config.sheets.length > 0 ? `
+                    <p><strong>Sheet数量:</strong> ${config.sheets.length}</p>
+                    ${config.sheets.map(function(sheet, index) {
+                        return `
+                            <h5>Sheet ${index + 1}: ${sheet.name}</h5>
+                            <p><strong>包含台账:</strong> ${sheet.ledgers.length} 个</p>
+                            ${sheet.ledgers.length > 0 ? `
+                                <ul>
+                                    ${sheet.ledgers.map(function(ledgerId) {
+                                        var ledgerName = ledgerTemplates[ledgerId] || '未知台账';
+                                        return `<li>${ledgerName}</li>`;
+                                    }).join('')}
+                                </ul>
+                            ` : '<p>暂无台账配置</p>'}
+                        `;
+                    }).join('')}
+                ` : '<p>暂无Sheet配置</p>'}
+            </div>
+        </div>
+    `;
+    
+    content.html(html);
+    $('#templateDetailContainer').show();
+    
+    // 滚动到模板详细信息区域
+    $('html, body').animate({
+        scrollTop: $('#templateDetailContainer').offset().top
+    }, 500);
+}
+
+// 隐藏模板详细信息
+function hideTemplateDetail() {
+    $('#templateDetailContainer').hide();
+}
+
+// 使用模板导出
+function exportUsingTemplate(templateId) {
+    if (confirm('确定要使用此模板导出台账吗？')) {
+        $.ajax({
+            url: '/api/export/templates/' + templateId + '/export',
+            type: 'POST',
+            success: function(response, status, xhr) {
+                // 获取文件名
+                var disposition = xhr.getResponseHeader('Content-Disposition');
+                var filename = 'export.xlsx';
+                
+                if (disposition && disposition.indexOf('attachment') !== -1) {
+                    var filenameRegex = /filename[^;=]*=((['"]).*?\2|[^;]*)/;
+                    var matches = filenameRegex.exec(disposition);
+                    
+                    if (matches != null && matches[1]) {
+                        filename = decodeURIComponent(matches[1].replace(/['"]/g, ''));
+                    }
+                }
+                
+                // 创建下载链接
+                var blob = new Blob([response], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                var url = window.URL.createObjectURL(blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(url);
+                document.body.removeChild(a);
+                
+                showAlert('导出成功！', 'success');
+            },
+            error: function(xhr, status, error) {
+                var errorMessage = '导出失败: ' + error;
+                if (xhr.responseJSON && xhr.responseJSON.error) {
+                    errorMessage = xhr.responseJSON.error;
+                }
+                showAlert(errorMessage, 'danger');
+            }
+        });
+    }
+}
+
+// 删除模板
+function deleteTemplate(templateId) {
+    if (confirm('确定要删除此导出模板吗？删除后将无法恢复。')) {
+        $.ajax({
+            url: '/api/export/templates/' + templateId,
+            type: 'DELETE',
+            dataType: 'json',
+            success: function(response) {
+                if (response.success) {
+                    showAlert(response.message, 'success');
+                    loadTemplates();
+                } else {
+                    showAlert('删除模板失败: ' + response.error, 'danger');
+                }
+            },
+            error: function(xhr, status, error) {
+                showAlert('删除模板失败: ' + error, 'danger');
+            }
+        });
+    }
+}
+</script>
+{% endblock %}

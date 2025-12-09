@@ -1,0 +1,354 @@
+{% extends "base.html" %}
+
+{% block title %}{% if template %}编辑导出模板{% else %}新建导出模板{% endif %} - 库存系统{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>{% if template %}编辑导出模板{% else %}新建导出模板{% endif %}</h1>
+    </div>
+
+    <!-- 错误信息显示 -->
+    {% if error %}
+    <div class="alert alert-danger" role="alert">
+        <span class="glyphicon glyphicon-exclamation-sign" aria-hidden="true"></span>
+        <span class="sr-only">错误:</span>
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <!-- 成功信息显示 -->
+    {% if message %}
+    <div class="alert alert-success" role="alert">
+        <span class="glyphicon glyphicon-ok-sign" aria-hidden="true"></span>
+        <span class="sr-only">成功:</span>
+        {{ message }}
+    </div>
+    {% endif %}
+
+    <div class="row">
+        <div class="col-md-10 col-md-offset-1">
+            <form id="templateForm" class="form-horizontal">
+                {% if template %}
+                <input type="hidden" id="templateId" value="{{ template.id }}">
+                {% endif %}
+
+                <!-- 模板名称 -->
+                <div class="form-group">
+                    <label for="templateName" class="col-sm-2 control-label">模板名称</label>
+                    <div class="col-sm-10">
+                        <input type="text" class="form-control" id="templateName" 
+                               value="{{ template.name if template else '' }}" 
+                               placeholder="请输入模板名称" required>
+                    </div>
+                </div>
+
+                <!-- 模板描述 -->
+                <div class="form-group">
+                    <label for="templateDescription" class="col-sm-2 control-label">描述</label>
+                    <div class="col-sm-10">
+                        <textarea class="form-control" id="templateDescription" 
+                                  rows="3" placeholder="请输入模板描述">{{ template.description if template else '' }}</textarea>
+                    </div>
+                </div>
+
+                <!-- 导出配置 -->
+                <div class="form-group">
+                    <label class="col-sm-2 control-label">导出配置</label>
+                    <div class="col-sm-10">
+                        <p class="help-block">设置导出的Sheet配置，每个Sheet可以包含一个或多个台账</p>
+
+                        <div id="sheetsContainer">
+                            {% if template and template.config and template.config.sheets %}
+                                {% for sheet in template.config.sheets %}
+                                <div class="sheet-row mb-4 pb-3 border-bottom">
+                                    <div class="form-group">
+                                        <label class="col-sm-3 control-label">Sheet名称</label>
+                                        <div class="col-sm-9">
+                                            <input type="text" class="form-control sheetName" 
+                                                   value="{{ sheet.name }}" placeholder="Sheet名称" required>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label class="col-sm-3 control-label">选择台账</label>
+                                        <div class="col-sm-9">
+                                            <div class="ledger-checkbox-container" data-sheet-index="{{ loop.index0 }}">
+                                                <!-- 台账复选框将通过JavaScript动态加载 -->
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <div class="col-sm-offset-3 col-sm-9">
+                                            <button type="button" class="btn btn-danger btn-sm" 
+                                                    onclick="removeSheet(this)">删除Sheet</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                {% endfor %}
+                            {% else %}
+                            <!-- 默认添加一个Sheet -->
+                            <div class="sheet-row mb-4 pb-3 border-bottom">
+                                <div class="form-group">
+                                    <label class="col-sm-3 control-label">Sheet名称</label>
+                                    <div class="col-sm-9">
+                                        <input type="text" class="form-control sheetName" 
+                                               value="Sheet1" placeholder="Sheet名称" required>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label class="col-sm-3 control-label">选择台账</label>
+                                    <div class="col-sm-9">
+                                        <div class="ledger-checkbox-container" data-sheet-index="0">
+                                            <!-- 台账复选框将通过JavaScript动态加载 -->
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <div class="col-sm-offset-3 col-sm-9">
+                                        <button type="button" class="btn btn-danger btn-sm" 
+                                                onclick="removeSheet(this)">删除Sheet</button>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <button type="button" class="btn btn-secondary" onclick="addSheet()">
+                            <span class="glyphicon glyphicon-plus"></span> 添加Sheet
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 提交按钮 -->
+                <div class="form-group">
+                    <div class="col-sm-offset-2 col-sm-10">
+                        <button type="button" class="btn btn-primary" onclick="submitForm()">
+                            <span class="glyphicon glyphicon-save"></span> 
+                            {% if template %}保存修改{% else %}创建模板{% endif %}
+                        </button>
+                        <a href="{{ url_for('export_templates') }}" class="btn btn-default ml-1">
+                            <span class="glyphicon glyphicon-arrow-left"></span> 返回
+                        </a>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+// 页面加载完成后初始化
+$(document).ready(function() {
+    // 加载所有Sheet的台账列表
+    $('.ledger-checkbox-container').each(function() {
+        var container = $(this);
+        loadLedgersForSheet(container);
+    });
+
+    // 选中已配置的台账（如果是编辑模板）
+    var preconfiguredSheetsData = '{{ template.config.sheets|tojson if template and template.config and template.config.sheets else "[]" }}';
+    var preconfiguredSheets = JSON.parse(preconfiguredSheetsData.replace(/&quot;/g, '"'));
+    
+    if (preconfiguredSheets.length > 0) {
+        preconfiguredSheets.forEach(function(sheet, sheetIndex) {
+            var selectedLedgers = sheet.ledgers || [];
+            
+            setTimeout(function() {
+                var container = $('.ledger-checkbox-container[data-sheet-index="' + sheetIndex + '"]');
+                selectedLedgers.forEach(function(ledgerId) {
+                    container.find('.ledgerCheckbox[value="' + ledgerId + '"]').prop('checked', true);
+                });
+            }, 500);
+        });
+    }
+});
+
+// 添加Sheet
+function addSheet() {
+    var container = $('#sheetsContainer');
+    var sheetIndex = container.find('.sheet-row').length;
+
+    var sheetRow = $('<div class="sheet-row mb-4 pb-3 border-bottom"></div>');
+
+    var sheetNameHtml = `
+        <div class="form-group">
+            <label class="col-sm-3 control-label">Sheet名称</label>
+            <div class="col-sm-9">
+                <input type="text" class="form-control sheetName" 
+                       value="Sheet${sheetIndex + 1}" placeholder="Sheet名称" required>
+            </div>
+        </div>
+    `;
+
+    var ledgerSelectionHtml = `
+        <div class="form-group">
+            <label class="col-sm-3 control-label">选择台账</label>
+            <div class="col-sm-9">
+                <div class="ledger-checkbox-container" data-sheet-index="${sheetIndex}">
+                    <!-- 台账复选框将通过JavaScript动态加载 -->
+                </div>
+            </div>
+        </div>
+    `;
+
+    var deleteButtonHtml = `
+        <div class="form-group">
+            <div class="col-sm-offset-3 col-sm-9">
+                <button type="button" class="btn btn-danger btn-sm" 
+                        onclick="removeSheet(this)">删除Sheet</button>
+            </div>
+        </div>
+    `;
+
+    sheetRow.append(sheetNameHtml);
+    sheetRow.append(ledgerSelectionHtml);
+    sheetRow.append(deleteButtonHtml);
+    container.append(sheetRow);
+
+    // 加载台账列表到新添加的Sheet
+    var checkboxContainer = sheetRow.find('.ledger-checkbox-container');
+    loadLedgersForSheet(checkboxContainer);
+}
+
+// 删除Sheet
+function removeSheet(button) {
+    var sheetRow = $(button).closest('.sheet-row');
+    var container = $('#sheetsContainer');
+
+    if (container.find('.sheet-row').length > 1) {
+        sheetRow.remove();
+        // 重新编号所有Sheet的索引
+        container.find('.sheet-row').each(function(index) {
+            $(this).find('.ledger-checkbox-container').attr('data-sheet-index', index);
+        });
+    } else {
+        alert('至少需要保留一个Sheet');
+    }
+}
+
+// 加载台账列表到指定的Sheet
+function loadLedgersForSheet(container) {
+    // 从后端获取台账模板列表
+    fetch('/api/ledger/templates')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('HTTP error! status: ' + response.status);
+            }
+            return response.json();
+        })
+        .then(data => {
+            if (data.success) {
+                container.empty();
+
+                if (data.templates.length === 0) {
+                    container.html('<p class="text-muted">暂无台账模板</p>');
+                } else {
+                    data.templates.forEach(function(template) {
+                        var checkboxHtml = `
+                            <div class="checkbox">
+                                <label>
+                                    <input type="checkbox" class="ledgerCheckbox" value="${template.id}">
+                                    ${template.name}
+                                </label>
+                            </div>
+                        `;
+                        container.append(checkboxHtml);
+                    });
+                }
+            } else {
+                alert('获取台账模板列表失败: ' + data.error);
+            }
+        })
+        .catch(error => {
+            console.error('获取台账模板列表失败:', error);
+            alert('获取台账模板列表失败: ' + error.message);
+        });
+}
+
+// 提交表单
+function submitForm() {
+    var templateId = $('#templateId').val();
+    var name = $('#templateName').val();
+    var description = $('#templateDescription').val();
+
+    if (!name.trim()) {
+        alert('模板名称不能为空');
+        return;
+    }
+
+    // 收集所有Sheet配置
+    var sheets = [];
+    var invalidSheets = [];
+
+    $('#sheetsContainer').find('.sheet-row').each(function(index) {
+        var sheetName = $(this).find('.sheetName').val();
+        var selectedLedgers = $(this).find('.ledgerCheckbox:checked').map(function() {
+            return parseInt($(this).val());
+        }).get();
+
+        // 验证Sheet名称是否为空
+        if (!sheetName.trim()) {
+            invalidSheets.push('Sheet ' + (index + 1) + ' 名称不能为空');
+        }
+
+        // 验证Sheet是否至少包含一个台账
+        if (selectedLedgers.length === 0) {
+            invalidSheets.push('Sheet ' + (index + 1) + ' 请至少选择一个台账');
+        }
+
+        sheets.push({
+            name: sheetName.trim(),
+            ledgers: selectedLedgers
+        });
+    });
+
+    // 检查是否有无效的Sheet
+    if (invalidSheets.length > 0) {
+        alert('保存模板失败:\n' + invalidSheets.join('\n'));
+        return;
+    }
+
+    var data = {
+        name: name.trim(),
+        description: description.trim(),
+        config: {
+            sheets: sheets
+        }
+    };
+
+    var url = '/api/export/templates';
+    var method = 'POST';
+
+    // 检查是否有模板ID，如果有则使用PUT方法
+    if (templateId) {
+        url += '/' + templateId;
+        method = 'PUT';
+    }
+
+    $.ajax({
+        url: url,
+        type: method,
+        data: JSON.stringify(data),
+        contentType: 'application/json',
+        dataType: 'json',
+        success: function(response) {
+            if (response.success) {
+                // 保存成功，直接重定向到导出模板管理首页
+                window.location.href = '{{ url_for('export_templates')|safe }}';
+            } else {
+                // 保存失败，显示错误信息
+                alert('保存失败: ' + (response.error || '未知错误'));
+            }
+        },
+        error: function(xhr, status, error) {
+            // 网络错误或服务器错误，显示错误信息
+            alert('保存失败: ' + error);
+        }
+    });
+}
+</script>
+{% endblock %}

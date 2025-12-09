@@ -1,0 +1,400 @@
+{% extends "base.html" %}
+
+{% block title %}库存管理 - 库存管理系统{% endblock %}
+
+{% block extra_js %}
+<script>
+    function searchInventory() {
+        const keyword = document.getElementById('search-keyword').value;
+        
+        if (!keyword.trim()) {
+            alert('请输入搜索关键字');
+            return;
+        }
+        
+        fetch('/api/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ keyword: keyword })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('搜索失败: ' + data.error);
+                return;
+            }
+            
+            displaySearchResults(data.results);
+        })
+        .catch(error => {
+            alert('请求失败: ' + error.message);
+        });
+    }
+    
+    function displaySearchResults(results) {
+        const container = document.getElementById('search-results');
+        container.innerHTML = '';
+        
+        if (results.length === 0) {
+            container.innerHTML = '<p style="color: #7f8c8d; text-align: center;">未找到匹配的物品</p>';
+            return;
+        }
+        
+        const table = document.createElement('table');
+        table.className = 'table';
+        
+        // 表头
+        const thead = document.createElement('thead');
+        thead.innerHTML = `
+            <tr>
+                <th>货架</th>
+                <th>类别</th>
+                <th>型号</th>
+                <th>数量</th>
+                <th>描述</th>
+            </tr>
+        `;
+        table.appendChild(thead);
+        
+        // 表体
+        const tbody = document.createElement('tbody');
+        results.forEach(item => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${item.shelf}</td>
+                <td>${item.category}</td>
+                <td>${item.model}</td>
+                <td>${item.quantity}</td>
+                <td>${item.description || '-'}</td>
+            `;
+            tbody.appendChild(row);
+        });
+        table.appendChild(tbody);
+        
+        container.appendChild(table);
+    }
+    
+    function refreshInventory() {
+        window.location.reload();
+    }
+    
+    // 折叠卡片函数
+    function toggleCard(contentId) {
+        const content = document.getElementById(contentId);
+        const icon = document.getElementById(contentId.replace('-content', '-icon'));
+        
+        if (content.style.display === 'none') {
+            content.style.display = 'block';
+            icon.textContent = '▲';
+        } else {
+            content.style.display = 'none';
+            icon.textContent = '▼';
+        }
+    }
+
+    // 切换显示模式
+    function changeDisplayMode() {
+        const mode = document.getElementById('display-mode').value;
+        
+        fetch(`/api/inventory/${mode}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('获取库存数据失败: ' + data.error);
+                return;
+            }
+            
+            displayInventory(data, mode);
+        })
+        .catch(error => {
+            alert('请求失败: ' + error.message);
+        });
+    }
+
+    // 显示库存数据
+    function displayInventory(data, mode) {
+        const container = document.getElementById('inventory-list');
+        container.innerHTML = '';
+        
+        if (!data || Object.keys(data).length === 0) {
+            container.innerHTML = '<p style="color: #7f8c8d; text-align: center;">暂无库存数据</p>';
+            return;
+        }
+        
+        if (mode === 'shelf') {
+            // 货架模式显示
+            for (const shelf in data) {
+                const shelfDiv = document.createElement('div');
+                shelfDiv.style.marginBottom = '20px';
+                
+                const shelfTitle = document.createElement('h3');
+                shelfTitle.style.color = '#3498db';
+                shelfTitle.style.marginBottom = '10px';
+                shelfTitle.textContent = `货架: ${shelf}`;
+                shelfDiv.appendChild(shelfTitle);
+                
+                for (const category in data[shelf]) {
+                    const categoryDiv = document.createElement('div');
+                    categoryDiv.style.marginLeft = '20px';
+                    categoryDiv.style.marginBottom = '15px';
+                    
+                    const categoryTitle = document.createElement('h4');
+                    categoryTitle.style.color = '#2c3e50';
+                    categoryTitle.style.marginBottom = '10px';
+                    categoryTitle.textContent = `类别: ${category}`;
+                    categoryDiv.appendChild(categoryTitle);
+                    
+                    const table = document.createElement('table');
+                    table.className = 'table';
+                    
+                    // 表头
+                    const thead = document.createElement('thead');
+                    thead.innerHTML = `
+                        <tr>
+                            <th>型号</th>
+                            <th>数量</th>
+                            <th>描述</th>
+                            <th>创建时间</th>
+                        </tr>
+                    `;
+                    table.appendChild(thead);
+                    
+                    // 表体
+                    const tbody = document.createElement('tbody');
+                    for (const model in data[shelf][category]) {
+                        const item = data[shelf][category][model];
+                        const row = document.createElement('tr');
+                        row.innerHTML = `
+                            <td>${model}</td>
+                            <td>${item.quantity}</td>
+                            <td>${item.description || '-'}</td>
+                            <td>${item.created_time || '-'}</td>
+                        `;
+                        tbody.appendChild(row);
+                    }
+                    table.appendChild(tbody);
+                    
+                    categoryDiv.appendChild(table);
+                    shelfDiv.appendChild(categoryDiv);
+                }
+                
+                container.appendChild(shelfDiv);
+            }
+        } else if (mode === 'category') {
+            // 类别模式显示
+            for (const category in data) {
+                const categoryDiv = document.createElement('div');
+                categoryDiv.style.marginBottom = '20px';
+                
+                const categoryTitle = document.createElement('h3');
+                categoryTitle.style.color = '#3498db';
+                categoryTitle.style.marginBottom = '10px';
+                categoryTitle.textContent = `类别: ${category}`;
+                categoryDiv.appendChild(categoryTitle);
+                
+                for (const shelf in data[category]) {
+                    const shelfDiv = document.createElement('div');
+                    shelfDiv.style.marginLeft = '20px';
+                    shelfDiv.style.marginBottom = '15px';
+                    
+                    const shelfTitle = document.createElement('h4');
+                    shelfTitle.style.color = '#2c3e50';
+                    shelfTitle.style.marginBottom = '10px';
+                    shelfTitle.textContent = `货架: ${shelf}`;
+                    shelfDiv.appendChild(shelfTitle);
+                    
+                    const table = document.createElement('table');
+                    table.className = 'table';
+                    
+                    // 表头
+                    const thead = document.createElement('thead');
+                    thead.innerHTML = `
+                        <tr>
+                            <th>型号</th>
+                            <th>数量</th>
+                            <th>描述</th>
+                            <th>创建时间</th>
+                        </tr>
+                    `;
+                    table.appendChild(thead);
+                    
+                    // 表体
+                    const tbody = document.createElement('tbody');
+                    for (const model in data[category][shelf]) {
+                        const item = data[category][shelf][model];
+                        const row = document.createElement('tr');
+                        row.innerHTML = `
+                            <td>${model}</td>
+                            <td>${item.quantity}</td>
+                            <td>${item.description || '-'}</td>
+                            <td>${item.created_time || '-'}</td>
+                        `;
+                        tbody.appendChild(row);
+                    }
+                    table.appendChild(tbody);
+                    
+                    shelfDiv.appendChild(table);
+                    categoryDiv.appendChild(shelfDiv);
+                }
+                
+                container.appendChild(categoryDiv);
+            }
+        }
+    }
+
+    function manualOperation() {
+        const shelf = document.getElementById('manual-shelf').value;
+        const category = document.getElementById('manual-category').value;
+        const model = document.getElementById('manual-model').value;
+        const quantity = document.getElementById('manual-quantity').value;
+        const operation = document.getElementById('manual-operation').value;
+        
+        if (!shelf || !category || !model) {
+            alert('请填写货架、类别和型号');
+            return;
+        }
+        
+        // 转换操作类型为后端期望的格式
+        const operationType = operation === 'inbound' ? 'inbound' : 'outbound';
+        
+        const data = {
+            operation: operationType,
+            shelf: shelf,
+            category: category,
+            model: model,
+            quantity: parseInt(quantity)
+        };
+        
+        fetch('/api/operation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                alert('操作成功: ' + result.message);
+                refreshInventory();
+            } else {
+                alert('操作失败: ' + (result.error || result.message));
+            }
+        })
+        .catch(error => {
+            alert('请求失败: ' + error.message);
+        });
+    }
+</script>
+{% endblock %}
+
+{% block content %}
+    <div class="content">
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">库存管理</h1>
+        
+        {% if error %}
+            <div class="alert alert-error">{{ error }}</div>
+        {% endif %}
+        
+        <!-- 搜索功能 -->
+        <div class="card">
+            <div class="card-title">搜索库存</div>
+            <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                <input type="text" id="search-keyword" class="form-control" placeholder="输入型号、类别或描述进行搜索">
+                <button class="btn" onclick="searchInventory()">🔍 搜索</button>
+                <button class="btn" onclick="refreshInventory()">🔄 刷新</button>
+            </div>
+            <div id="search-results"></div>
+        </div>
+        
+        <!-- 手动操作 -->
+        <div class="card">
+            <div class="card-title clickable" onclick="toggleCard('manual-operation-content')">
+                手动操作 <span id="manual-operation-icon">▼</span>
+            </div>
+            
+            <div id="manual-operation-content" style="display: none;">
+                <div class="form-group">
+                    <label for="manual-shelf">货架:</label>
+                    <input type="text" id="manual-shelf" class="form-control" placeholder="请输入货架号">
+                </div>
+                
+                <div class="form-group">
+                    <label for="manual-category">类别:</label>
+                    <input type="text" id="manual-category" class="form-control" placeholder="请输入类别">
+                </div>
+                
+                <div class="form-group">
+                    <label for="manual-model">型号:</label>
+                    <input type="text" id="manual-model" class="form-control" placeholder="请输入型号">
+                </div>
+                
+                <div class="form-group">
+                    <label for="manual-quantity">数量:</label>
+                    <input type="number" id="manual-quantity" class="form-control" value="1" min="1">
+                </div>
+                
+                <div class="form-group">
+                    <label for="manual-operation">操作类型:</label>
+                    <select id="manual-operation" class="form-control">
+                        <option value="inbound">入库</option>
+                        <option value="outbound">出库</option>
+                    </select>
+                </div>
+                
+                <button class="btn btn-success" onclick="manualOperation()">执行操作</button>
+            </div>
+        </div>
+        
+        <!-- 库存列表 -->
+        <div class="card">
+            <div class="card-title">
+                库存列表
+                <div style="float: right; margin-top: -5px;">
+                    <select id="display-mode" onchange="changeDisplayMode()" style="padding: 5px; border-radius: 4px; border: 1px solid #ddd;">
+                        <option value="shelf">货架模式</option>
+                        <option value="category">类别模式</option>
+                    </select>
+                </div>
+            </div>
+            
+            <div id="inventory-list">
+                {% if inventory %}
+                    <!-- 默认显示货架模式 -->
+                    {% for shelf, categories in inventory.items() %}
+                        <div style="margin-bottom: 20px;">
+                            <h3 style="color: #3498db; margin-bottom: 10px;">货架: {{ shelf }}</h3>
+                            
+                            {% for category, models in categories.items() %}
+                                <div style="margin-left: 20px; margin-bottom: 15px;">
+                                    <h4 style="color: #2c3e50; margin-bottom: 10px;">类别: {{ category }}</h4>
+                                    
+                                    <table class="table">
+                                        <thead>
+                                            <tr>
+                                                <th>型号</th>
+                                                <th>数量</th>
+                                                <th>描述</th>
+                                                <th>创建时间</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for model, item in models.items() %}
+                                                <tr>
+                                                    <td>{{ model }}</td>
+                                                    <td>{{ item.quantity }}</td>
+                                                    <td>{{ item.description or '-' }}</td>
+                                                    <td>{{ item.created_time or '-' }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% endfor %}
+                {% else %}
+                    <p style="color: #7f8c8d; text-align: center;">暂无库存数据</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock %}

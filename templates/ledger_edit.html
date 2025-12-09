@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block title %}{% if template %}编辑台账{% else %}新建台账{% endif %} - 库存系统{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>{% if template %}编辑台账{% else %}新建台账{% endif %}</h1>
+    </div>
+
+    <!-- 错误信息显示 -->
+    {% if error %}
+    <div class="alert alert-danger" role="alert">
+        <span class="glyphicon glyphicon-exclamation-sign" aria-hidden="true"></span>
+        <span class="sr-only">错误:</span>
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <!-- 成功信息显示 -->
+    {% if message %}
+    <div class="alert alert-success" role="alert">
+        <span class="glyphicon glyphicon-ok-sign" aria-hidden="true"></span>
+        <span class="sr-only">成功:</span>
+        {{ message }}
+    </div>
+    {% endif %}
+    
+    <div class="row">
+        <div class="col-md-8 col-md-offset-2">
+            <form id="templateForm" class="form-horizontal">
+                {% if template %}
+                <input type="hidden" id="templateId" value="{{ template.id }}">
+                {% endif %}
+                
+                <!-- 模板名称 -->
+                <div class="form-group">
+                    <label for="templateName" class="col-sm-3 control-label">台账名称</label>
+                    <div class="col-sm-9">
+                        <input type="text" class="form-control" id="templateName" 
+                               value="{{ template.name if template else '' }}" 
+                               placeholder="请输入台账名称" required>
+                    </div>
+                </div>
+                
+                <!-- 模板描述 -->
+                <div class="form-group">
+                    <label for="templateDescription" class="col-sm-3 control-label">描述</label>
+                    <div class="col-sm-9">
+                        <textarea class="form-control" id="templateDescription" 
+                                  rows="3" placeholder="请输入台账描述">{{ template.description if template else '' }}</textarea>
+                    </div>
+                </div>
+                
+                <!-- 列定义 -->
+                <div class="form-group">
+                    <label class="col-sm-3 control-label">列定义</label>
+                    <div class="col-sm-9">
+                        <p class="help-block">设置台账表格的列，每列包含名称和数据类型</p>
+                        
+                        <div id="columnsContainer">
+                            {% if template and template.columns %} 
+                                {% for column in template.columns %} 
+                                <div class="column-row form-inline mb-3">
+                                    <input type="text" class="form-control col-md-5 mb-1" 
+                                           name="columnName" placeholder="列名称" 
+                                           value="{{ column.name }}" required>
+                                    <select class="form-control col-md-5 mb-1 ml-1" 
+                                            name="columnType" required>
+                                        <option value="text" {% if column.type == 'text' %}selected{% endif %}>文本</option>
+                                        <option value="number" {% if column.type == 'number' %}selected{% endif %}>数字</option>
+                                        <option value="date" {% if column.type == 'date' %}selected{% endif %}>日期</option>
+                                        <option value="boolean" {% if column.type == 'boolean' %}selected{% endif %}>布尔值</option>
+                                    </select>
+                                    <button type="button" class="btn btn-danger btn-sm ml-1 mb-1" 
+                                            onclick="removeColumn(this)">删除</button>
+                                </div>
+                                {% endfor %}
+                            {% else %}
+                            <!-- 默认添加一个列 -->
+                            <div class="column-row form-inline mb-3">
+                                <input type="text" class="form-control col-md-5 mb-1" 
+                                       name="columnName" placeholder="列名称" required>
+                                <select class="form-control col-md-5 mb-1 ml-1" 
+                                        name="columnType" required>
+                                    <option value="text">文本</option>
+                                    <option value="number">数字</option>
+                                    <option value="date">日期</option>
+                                    <option value="boolean">布尔值</option>
+                                </select>
+                                <button type="button" class="btn btn-danger btn-sm ml-1 mb-1" 
+                                        onclick="removeColumn(this)">删除</button>
+                            </div>
+                            {% endif %}
+                        </div>
+                        
+                        <button type="button" class="btn btn-secondary" 
+                                onclick="addColumn()">添加列</button>
+                    </div>
+                </div>
+                
+                <!-- 提交按钮 -->
+                <div class="form-group">
+                    <div class="col-sm-offset-3 col-sm-9">
+                        <button type="button" class="btn btn-primary" onclick="submitForm()">
+                            <span class="glyphicon glyphicon-save"></span> 
+                            {% if template %}保存修改{% else %}创建台账{% endif %}
+                        </button>
+                        <a href="{{ url_for('ledger') }}" class="btn btn-default ml-1">
+                            <span class="glyphicon glyphicon-arrow-left"></span> 返回
+                        </a>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function addColumn() {
+    var container = document.getElementById('columnsContainer');
+    var row = document.createElement('div');
+    row.className = 'column-row form-inline mb-3';
+    row.innerHTML = `
+        <input type="text" class="form-control col-md-5 mb-1" 
+               name="columnName" placeholder="列名称" required>
+        <select class="form-control col-md-5 mb-1 ml-1" 
+                name="columnType" required>
+            <option value="text">文本</option>
+            <option value="number">数字</option>
+            <option value="date">日期</option>
+            <option value="boolean">布尔值</option>
+        </select>
+        <button type="button" class="btn btn-danger btn-sm ml-1 mb-1" 
+                onclick="removeColumn(this)">删除</button>
+    `;
+    container.appendChild(row);
+}
+
+function removeColumn(button) {
+    var container = document.getElementById('columnsContainer');
+    if (container.children.length > 1) {
+        button.parentElement.remove();
+    } else {
+        alert('至少需要保留一列');
+    }
+}
+
+function submitForm() {
+    // 收集列数据
+    var columns = [];
+    $('.column-row').each(function() {
+        var name = $(this).find('[name="columnName"]').val();
+        var type = $(this).find('[name="columnType"]').val();
+        columns.push({name: name, type: type});
+    });
+    
+    var data = {
+        name: $('#templateName').val(),
+        description: $('#templateDescription').val(),
+        columns: columns
+    };
+    
+    var url = '/api/ledger/template';
+    var method = 'POST';
+    
+    // 检查是否有模板ID，如果有则使用PUT方法
+    var templateId = $('#templateId').val();
+    if (templateId) {
+        url += '/' + templateId;
+        method = 'PUT';
+    }
+    
+    console.log('发送请求:', {url: url, method: method, data: data});
+    
+    $.ajax({ 
+        url: url, 
+        type: method, 
+        data: JSON.stringify(data), 
+        contentType: 'application/json', 
+        dataType: 'json', 
+        success: function(response) { 
+            console.log('请求成功:', response); 
+            if (response.success) { 
+                // 保存成功，直接重定向到台账管理首页 
+                window.location.href = '{{ url_for('ledger')|safe }}';
+            } else { 
+                // 保存失败，显示错误信息 
+                alert('保存失败: ' + (response.error || '未知错误'));
+            } 
+        }, 
+        error: function(xhr, status, error) { 
+            console.log('请求失败:', {xhr: xhr, status: status, error: error}); 
+            // 网络错误或服务器错误，显示错误信息 
+            alert('保存失败: ' + error);
+        } 
+    });
+}
+</script>
+{% endblock %}

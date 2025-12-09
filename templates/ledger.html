@@ -1,0 +1,336 @@
+{% extends "base.html" %}
+
+{% block title %}台账管理 - 库存系统{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="page-header">
+        <h1>台账管理</h1>
+    </div>
+
+    <!-- 错误信息显示 -->
+    {% if error %}
+    <div class="alert alert-danger" role="alert">
+        <span class="glyphicon glyphicon-exclamation-sign" aria-hidden="true"></span>
+        <span class="sr-only">错误:</span>
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <!-- 成功信息显示 -->
+    {% if message %}
+    <div class="alert alert-success" role="alert">
+        <span class="glyphicon glyphicon-ok-sign" aria-hidden="true"></span>
+        <span class="sr-only">成功:</span>
+        {{ message }}
+    </div>
+    {% endif %}
+    
+    <div class="row">
+        <div class="col-md-12">
+            <!-- 操作按钮 -->
+            <div class="actions">
+                <a href="{{ url_for('ledger_new') }}" class="btn btn-primary">
+                    <span class="glyphicon glyphicon-plus"></span> 新建台账
+                </a>
+                <button id="quickExportBtn" class="btn btn-success" style="margin-left: 10px;">
+                    <span class="glyphicon glyphicon-export"></span> 快速导出
+                </button>
+                <button id="useTemplateExportBtn" class="btn btn-info" style="margin-left: 10px;">
+                    <span class="glyphicon glyphicon-th-large"></span> 应用模板导出
+                </button>
+            </div>
+            <div class="table-responsive">
+                <!-- 操作功能颜色说明 -->
+                <div class="action-description" style="margin-bottom: 10px; font-size: 12px; color: #666;">
+                    <span class="label label-success">绿色</span>：打开台账 | 
+                    <span class="label label-warning">黄色</span>：编辑模板 | 
+                    <span class="label label-danger">红色</span>：删除模板
+                </div>
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th><input type="checkbox" id="selectAll"></th>
+                            <th>#</th>
+                            <th>台账名称</th>
+                            <th>描述</th>
+                            <th>列数</th>
+                            <th>记录数</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for template in templates %} 
+                        <tr>
+                            <td><input type="checkbox" class="templateCheckbox" value="{{ template.id }}"></td>
+                            <td>{{ template.id }}</td>
+                            <td>{{ template.name }}</td>
+                            <td>{{ template.description or '无' }}</td>
+                            <td>{{ template.column_count }}</td>
+                            <td>{{ template.record_count }}</td>
+                            <td>
+                                <a href="{{ url_for('ledger_open', template_id=template.id) }}" 
+                                   class="btn btn-sm btn-success" title="打开台账">
+                                    <span class="glyphicon glyphicon-folder-open"></span>
+                                </a>
+
+                                <a href="{{ url_for('ledger_edit', template_id=template.id) }}" 
+                                   class="btn btn-sm btn-warning" title="编辑模板">
+                                    <span class="glyphicon glyphicon-edit"></span>
+                                </a>
+                                <button class="btn btn-sm btn-danger" 
+                                        onclick="deleteTemplate('{{ template.id }}')" 
+                                        title="删除模板">
+                                    <span class="glyphicon glyphicon-trash"></span>
+                                </button>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="7" class="text-center">
+                                <p>暂无台账</p>
+                                <p>点击"新建台账"按钮创建第一个台账</p>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+<!-- 选择导出模板模态框 -->
+<div class="modal fade" id="selectExportTemplateModal" tabindex="-1" role="dialog" aria-labelledby="selectExportTemplateModalLabel">
+  <div class="modal-dialog" role="document">
+    <div class="modal-content">
+      <div class="modal-header">
+        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        <h4 class="modal-title" id="selectExportTemplateModalLabel">选择导出模板</h4>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="exportTemplateSelect">请选择导出模板：</label>
+          <select id="exportTemplateSelect" class="form-control">
+            <!-- 模板选项将通过JavaScript动态加载 -->
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-default" data-dismiss="modal">取消</button>
+        <button type="button" id="confirmTemplateExportBtn" class="btn btn-success">
+          <span class="glyphicon glyphicon-export"></span> 确认导出
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 全选/取消全选
+$('#selectAll').on('change', function() {
+    $('.templateCheckbox').prop('checked', $(this).prop('checked'));
+});
+
+// 单个复选框点击时，更新全选框状态
+$('.templateCheckbox').on('change', function() {
+    const allChecked = $('.templateCheckbox').length > 0 && 
+                        $('.templateCheckbox').not(':checked').length === 0;
+    $('#selectAll').prop('checked', allChecked);
+});
+
+
+// 快速导出按钮点击事件
+$('#quickExportBtn').on('click', function() {
+    // 获取所有选中的模板ID
+    const selectedTemplateIds = $('.templateCheckbox:checked')
+        .map(function() { 
+            const templateId = parseInt($(this).val());
+            return templateId; 
+        })
+        .get();
+    
+    if (selectedTemplateIds.length === 0) {
+        alert('请先选择要导出的台账');
+        return;
+    }
+    
+    // 发送快速导出请求
+    $.ajax({
+        url: '/api/ledger/export/quick',
+        type: 'POST',
+        data: JSON.stringify({
+            ledger_ids: selectedTemplateIds
+        }),
+        contentType: 'application/json',
+        xhrFields: {
+            responseType: 'blob'
+        },
+        success: function(response, status, xhr) {
+            // 从响应头中获取文件名
+            let filename = '';
+            const disposition = xhr.getResponseHeader('Content-Disposition');
+            if (disposition && disposition.indexOf('attachment') !== -1) {
+                const filenameRegex = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/;
+                const matches = filenameRegex.exec(disposition);
+                if (matches != null && matches[1]) {
+                    filename = decodeURIComponent(matches[1].replace(/['"]/g, ''));
+                }
+            }
+            
+            // 创建Blob对象并下载
+            const blob = new Blob([response], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename || '台账汇总.xlsx';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+        },
+        error: function(xhr, status, error) {
+            // 显示错误消息
+            let errorMsg = xhr.responseJSON ? xhr.responseJSON.error : '导出失败，请稍后重试';
+            alert(errorMsg);
+        }
+    });
+});
+
+// 应用模板导出按钮点击事件
+$('#useTemplateExportBtn').on('click', function() {
+    // 获取所有选中的模板ID
+    // 加载导出模板列表，并在加载完成后显示模态框
+    loadExportTemplates(function() {
+        // 显示选择模板模态框
+        $('#selectExportTemplateModal').modal('show');
+    });
+});
+
+// 加载导出模板列表
+function loadExportTemplates(callback) {
+    console.log('开始加载导出模板列表');
+    
+    $.ajax({
+        url: '/api/export/templates',
+        type: 'GET',
+        dataType: 'json',
+        success: function(response) {
+            console.log('加载导出模板成功，响应数据:', response);
+            
+            if (response.success) {
+                const $select = $('#exportTemplateSelect');
+                $select.empty();
+                
+                console.log('导出模板数量:', response.templates.length);
+                
+                if (response.templates.length === 0) {
+                    $select.append('<option value="">暂无导出模板</option>');
+                    $('#confirmTemplateExportBtn').prop('disabled', true);
+                } else {
+                    response.templates.forEach(template => {
+                        console.log('添加导出模板选项:', template);
+                        $select.append('<option value="' + template.id + '"">' + template.name + '</option>');
+                    });
+                    $('#confirmTemplateExportBtn').prop('disabled', false);
+                }
+            } else {
+                console.error('加载导出模板失败，错误信息:', response.error || response.message);
+                alert('加载导出模板失败: ' + (response.error || response.message));
+            }
+            
+            // 如果提供了回调函数，则调用它
+            if (typeof callback === 'function') {
+                callback();
+            }
+        },
+        error: function(xhr, status, error) {
+            console.error('加载导出模板AJAX请求失败:', status, error);
+            console.error('响应状态码:', xhr.status);
+            console.error('响应数据:', xhr.responseJSON);
+            
+            let errorMsg = xhr.responseJSON ? xhr.responseJSON.error : '加载导出模板失败';
+            alert(errorMsg);
+        }
+    });
+}
+
+// 确认使用模板导出
+$('#confirmTemplateExportBtn').on('click', function() {
+    const templateId = parseInt($('#exportTemplateSelect').val());
+    
+    if (isNaN(templateId)) {
+        alert('请选择一个导出模板');
+        return;
+    }
+    
+    // 发送导出请求（直接使用模板中配置的台账信息）
+    $.ajax({
+        url: '/api/export/with_template',
+        type: 'POST',
+        data: JSON.stringify({
+            template_id: templateId
+        }),
+        contentType: 'application/json',
+        dataType: 'json',
+        success: function(response) {
+            if (response.success) {
+                // 解码base64编码的Excel数据并创建下载链接
+                const excelData = response.data.excel_data;
+                const filename = response.data.filename;
+                
+                // 创建Blob对象
+                const byteCharacters = atob(excelData);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                    byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                const byteArray = new Uint8Array(byteNumbers);
+                const blob = new Blob([byteArray], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                
+                // 创建下载链接
+                const downloadUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = downloadUrl;
+                link.download = filename;
+                link.click();
+                
+                // 释放URL对象
+                URL.revokeObjectURL(downloadUrl);
+                
+                // 关闭模态框
+                $('#selectExportTemplateModal').modal('hide');
+            } else {
+                alert('导出失败: ' + (response.error || response.message));
+            }
+        },
+        error: function() {
+            alert('导出失败');
+        }
+    });
+});
+
+
+
+function deleteTemplate(templateId) {
+    if (confirm('确定要删除此台账吗？所有相关数据也将被删除！')) {
+        $.ajax({
+            url: '/api/ledger/template/' + templateId,
+            type: 'DELETE',
+            success: function(response) {
+                if (response.success) {
+                    alert('删除成功');
+                    window.location.reload();
+                } else {
+                    alert('删除失败: ' + response.error);
+                }
+            },
+            error: function(xhr, status, error) {
+                alert('删除失败: ' + error);
+            }
+        });
+    }
+}
+</script>
+{% endblock %}

@@ -1,0 +1,573 @@
+{% extends "base.html" %}
+
+{% block title %}首页 - 库存管理系统{% endblock %}
+
+{% block content %}
+    <div class="content">
+
+
+        <!-- 系统状态 -->
+        <div class="card">
+            <div class="card-title">系统状态</div>
+            <div id="systemStatus" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+                <!-- 动态加载系统状态 -->
+            </div>
+
+
+        </div>
+
+        <!-- 快速操作 -->
+        <div class="card">
+            <div class="card-title">快速操作</div>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <a href="/scan" class="btn">📷 扫码管理</a>
+                <a href="/inventory" class="btn">📦 查看库存</a>
+                <a href="/register" class="btn">➕ 注册物品</a>
+                <a href="/reports" class="btn">📊 查看报表</a>
+                <a href="/admin" class="btn btn-warning">⚙️ 管理员模式</a>
+            </div>
+        </div>
+
+        <!-- 提示消息容器 -->
+        <div id="notificationContainer" style="position: fixed; top: 20px; right: 20px; z-index: 1000;"></div>
+
+        <script>
+            // 加载系统状态
+            window.addEventListener('load', function() {
+                loadSystemStatus();
+            });
+
+            // 轮询系统状态直到初始化完成
+            let statusPollingInterval;
+
+            function startStatusPolling() {
+                // 每2秒轮询一次系统状态
+                statusPollingInterval = setInterval(loadSystemStatus, 2000);
+            }
+
+            function stopStatusPolling() {
+                if (statusPollingInterval) {
+                    clearInterval(statusPollingInterval);
+                    statusPollingInterval = null;
+                }
+            }
+
+            // 加载系统状态
+            function loadSystemStatus() {
+                console.log('开始加载系统状态...');
+                fetch('/api/system/status')
+                    .then(response => {
+                        console.log('API响应:', response);
+                        return response.json();
+                    })
+                    .then(data => {
+                        console.log('系统状态数据:', data);
+                        const statusContainer = document.getElementById('systemStatus');
+                        statusContainer.innerHTML = '';
+
+                        // 遍历所有组件状态
+                        for (const component in data.components) {
+                            const status = data.components[component];
+                            const statusItem = document.createElement('div');
+                            statusItem.style.cssText = `
+                                padding: 10px;
+                                border-radius: 6px;
+                                border: 1px solid #ddd;
+                                display: flex;
+                                flex-direction: column;
+                                gap: 5px;
+                            `;
+
+                            // 组件名称
+                            const componentName = document.createElement('div');
+                            componentName.style.fontWeight = '500';
+                            componentName.textContent = getComponentDisplayName(component);
+
+                            // 状态图标和文本
+                            const statusContent = document.createElement('div');
+                            statusContent.style.display = 'flex';
+                            statusContent.style.alignItems = 'center';
+                            statusContent.style.gap = '5px';
+
+                            const statusIcon = document.createElement('span');
+                            if (status.status === 'pending') {
+                                statusIcon.textContent = '⏳';
+                                statusItem.style.backgroundColor = '#fff3cd';
+                            } else if (status.status === 'initializing') {
+                                statusIcon.textContent = '🔄';
+                                statusItem.style.backgroundColor = '#d1ecf1';
+                            } else if (status.status === 'success') {
+                                statusIcon.textContent = '✅';
+                                statusItem.style.backgroundColor = '#d4edda';
+                            } else if (status.status === 'error') {
+                                statusIcon.textContent = '❌';
+                                statusItem.style.backgroundColor = '#f8d7da';
+                            }
+
+                            const statusText = document.createElement('span');
+                            statusText.textContent = status.message;
+
+                            statusContent.appendChild(statusIcon);
+                            statusContent.appendChild(statusText);
+
+                            statusItem.appendChild(componentName);
+                            statusItem.appendChild(statusContent);
+                            statusContainer.appendChild(statusItem);
+                        }
+
+                        // 显示系统初始化状态
+                        const systemStatusItem = document.createElement('div');
+                        systemStatusItem.style.cssText = `
+                            padding: 10px;
+                            border-radius: 6px;
+                            border: 1px solid #ddd;
+                            display: flex;
+                            flex-direction: column;
+                            gap: 5px;
+                            grid-column: 1 / -1;
+                        `;
+
+                        const systemStatusName = document.createElement('div');
+                        systemStatusName.style.fontWeight = '500';
+                        systemStatusName.textContent = '系统初始化状态';
+
+                        const systemStatusContent = document.createElement('div');
+                        systemStatusContent.style.display = 'flex';
+                        systemStatusContent.style.alignItems = 'center';
+                        systemStatusContent.style.gap = '5px';
+
+                        const systemStatusIcon = document.createElement('span');
+                        const systemStatusText = document.createElement('span');
+
+                        if (data.initialized) {
+                            systemStatusIcon.textContent = '✅';
+                            systemStatusText.textContent = '系统初始化完成';
+                            systemStatusItem.style.backgroundColor = '#d4edda';
+                            // 系统已初始化完成，停止轮询并更新状态栏
+                            stopStatusPolling();
+                            if (typeof updateStatus === 'function') {
+                                updateStatus('系统运行正常');
+                            }
+                        } else {
+                            // 检查是否有未完成的组件
+                            const pendingComponents = [];
+                            const errorComponents = [];
+
+                            // 在页面上显示调试信息
+                            const debugDiv = document.createElement('div');
+                            debugDiv.style.cssText = 'margin-top: 10px; padding: 10px; background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 5px; font-size: 12px;';
+                            debugDiv.innerHTML = '<strong>调试信息:</strong><br>';
+                            
+                            for (const component in data.components) {
+                                const status = data.components[component].status;
+                                const displayName = getComponentDisplayName(component);
+                                
+                                debugDiv.innerHTML += `<br>${displayName}: ${status}`;
+                                
+                                if (status === 'pending' || status === 'initializing') {
+                                    pendingComponents.push(displayName);
+                                } else if (status === 'error') {
+                                    errorComponents.push(displayName);
+                                }
+                            }
+                            
+                            statusContainer.appendChild(debugDiv);
+                            
+                            let statusMessage = '';
+                            if (errorComponents.length > 0) {
+                                systemStatusIcon.textContent = '❌';
+                                statusMessage = `初始化失败: ${errorComponents.join(', ')}`;
+                                systemStatusItem.style.backgroundColor = '#f8d7da';
+                                // 初始化失败，停止轮询并更新状态栏
+                                stopStatusPolling();
+                                if (typeof updateStatus === 'function') {
+                                    updateStatus(statusMessage);
+                                }
+                            } else if (pendingComponents.length > 0) {
+                                systemStatusIcon.textContent = '⏳';
+                                statusMessage = `初始化中: ${pendingComponents.join(', ')}`;
+                                systemStatusItem.style.backgroundColor = '#fff3cd';
+                                // 仍在初始化中，继续轮询并更新状态栏
+                                if (!statusPollingInterval) {
+                                    startStatusPolling();
+                                }
+                                if (typeof updateStatus === 'function') {
+                                    updateStatus(statusMessage);
+                                }
+                            } else {
+                                // 所有组件都已经初始化完成
+                                systemStatusIcon.textContent = '✅';
+                                statusMessage = '系统初始化完成';
+                                systemStatusItem.style.backgroundColor = '#d4edda';
+                                // 系统已初始化完成，停止轮询并更新状态栏
+                                stopStatusPolling();
+                                if (typeof updateStatus === 'function') {
+                                    updateStatus('系统运行正常');
+                                }
+                            }
+                            
+                            systemStatusText.textContent = statusMessage;
+                        }
+
+                        systemStatusContent.appendChild(systemStatusIcon);
+                        systemStatusContent.appendChild(systemStatusText);
+
+                        systemStatusItem.appendChild(systemStatusName);
+                        systemStatusItem.appendChild(systemStatusContent);
+                        statusContainer.appendChild(systemStatusItem);
+                    })
+                    .catch(error => {
+                        console.error('加载系统状态失败:', error);
+                    });
+            }
+
+            // 获取组件显示名称
+            function getComponentDisplayName(component) {
+                const displayNames = {
+                    'inventory_manager': '库存管理器',
+                    'qr_generator': '二维码生成器',
+                    'voice_helper': '语音助手',
+                    'camera': '摄像头模块'
+                };
+                return displayNames[component] || component;
+            }
+
+            // 显示文字提示
+            function showNotification(message, type) {
+                const textEnabled = localStorage.getItem('textEnabled') !== 'false';
+                if (!textEnabled) return;
+
+                const container = document.getElementById('notificationContainer');
+                const notification = document.createElement('div');
+                notification.style.cssText = `
+                    padding: 12px 20px;
+                    border-radius: 6px;
+                    margin-bottom: 10px;
+                    color: white;
+                    font-weight: 500;
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+                    animation: slideIn 0.3s ease-out;
+                `;
+
+                if (type === 'success') {
+                    notification.style.backgroundColor = '#27ae60';
+                } else if (type === 'error') {
+                    notification.style.backgroundColor = '#e74c3c';
+                } else {
+                    notification.style.backgroundColor = '#3498db';
+                }
+
+                notification.textContent = message;
+                container.appendChild(notification);
+
+                // 3秒后自动移除
+                setTimeout(() => {
+                    notification.style.animation = 'slideOut 0.3s ease-out';
+                    setTimeout(() => {
+                        container.removeChild(notification);
+                    }, 300);
+                }, 3000);
+            }
+
+            // 查看详细信息函数
+            function viewDetails(type) {
+                // 根据不同类型显示不同的模态框
+                switch(type) {
+                    case 'shelves':
+                        showShelvesModal();
+                        break;
+                    case 'categories':
+                        showCategoriesModal();
+                        break;
+                    case 'models':
+                        showModelsModal();
+                        break;
+                }
+            }
+
+            // 显示货架列表模态框
+            function showShelvesModal() {
+                const modal = document.createElement('div');
+                modal.className = 'modal';
+                modal.innerHTML = `
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h2>货架列表</h2>
+                            <span class="close" onclick="closeModal(this)">&times;</span>
+                        </div>
+                        <div class="modal-body">
+                            <ul id="shelves-list">
+                                {% if stats and stats.shelves %} 
+                                    {% for shelf in stats.shelves %} 
+                                        <li>{{ shelf }}</li>
+                                    {% endfor %} 
+                                {% else %} 
+                                    <li>暂无货架数据</li>
+                                {% endif %} 
+                            </ul>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(modal);
+                modal.style.display = 'block';
+            }
+
+            // 显示类别列表模态框
+            function showCategoriesModal() {
+                const modal = document.createElement('div');
+                modal.className = 'modal';
+                modal.innerHTML = `
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h2>类别列表</h2>
+                            <span class="close" onclick="closeModal(this)">&times;</span>
+                        </div>
+                        <div class="modal-body">
+                            <ul id="categories-list">
+                                {% if stats and stats.categories %} 
+                                    {% for category in stats.categories %} 
+                                        <li>{{ category }}</li>
+                                    {% endfor %} 
+                                {% else %} 
+                                    <li>暂无类别数据</li>
+                                {% endif %} 
+                            </ul>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(modal);
+                modal.style.display = 'block';
+            }
+
+            // 显示型号列表模态框
+            function showModelsModal() {
+                const modal = document.createElement('div');
+                modal.className = 'modal';
+                modal.innerHTML = `
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h2>型号列表</h2>
+                            <span class="close" onclick="closeModal(this)">&times;</span>
+                        </div>
+                        <div class="modal-body">
+                            <div id="models-list">
+                                {% if stats and stats.models_by_category %} 
+                                    {% for category, models in stats.models_by_category.items() %} 
+                                        <div style="margin-bottom: 20px;">
+                                            <h3 style="color: #3498db; margin-bottom: 10px;">{{ category }}</h3>
+                                            <ul style="margin-left: 20px;">
+                                                {% for model in models %} 
+                                                    <li>{{ model }}</li>
+                                                {% endfor %} 
+                                            </ul>
+                                        </div>
+                                    {% endfor %} 
+                                {% else %} 
+                                    <p>暂无型号数据</p>
+                                {% endif %} 
+                            </div>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(modal);
+                modal.style.display = 'block';
+            }
+
+            // 关闭模态框
+            function closeModal(element) {
+                const modal = element.closest('.modal');
+                modal.style.display = 'none';
+                setTimeout(() => {
+                    document.body.removeChild(modal);
+                }, 300);
+            }
+
+            // 点击模态框外部关闭
+            window.addEventListener('click', function(event) {
+                if (event.target.classList.contains('modal')) {
+                    closeModal(event.target.querySelector('.close'));
+                }
+            });
+
+            // 添加动画样式
+            const style = document.createElement('style');
+            style.textContent = `
+                @keyframes slideIn {
+                    from {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                    to {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                }
+
+                @keyframes slideOut {
+                    from {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                    to {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                }
+
+                .stat-card.clickable {
+                    cursor: pointer;
+                    transition: transform 0.2s, box-shadow 0.2s;
+                }
+
+                .stat-card.clickable:hover {
+                    transform: translateY(-5px);
+                    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
+                }
+
+                /* 模态框样式 */
+                .modal {
+                    display: none;
+                    position: fixed;
+                    z-index: 1000;
+                    left: 0;
+                    top: 0;
+                    width: 100%;
+                    height: 100%;
+                    overflow: auto;
+                    background-color: rgba(0,0,0,0.4);
+                    animation: fadeIn 0.3s ease-out;
+                }
+
+                .modal-content {
+                    background-color: #fefefe;
+                    margin: 5% auto;
+                    padding: 0;
+                    border: 1px solid #888;
+                    width: 90%;
+                    max-width: 600px;
+                    border-radius: 8px;
+                    box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+                    animation: slideIn 0.3s ease-out;
+                }
+
+                .modal-header {
+                    padding: 20px;
+                    background-color: #3498db;
+                    color: white;
+                    border-radius: 8px 8px 0 0;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                }
+
+                .modal-header h2 {
+                    margin: 0;
+                    font-size: 1.5em;
+                }
+
+                .close {
+                    color: white;
+                    float: right;
+                    font-size: 28px;
+                    font-weight: bold;
+                    cursor: pointer;
+                    transition: color 0.2s;
+                }
+
+                .close:hover,
+                .close:focus {
+                    color: #ecf0f1;
+                    text-decoration: none;
+                    cursor: pointer;
+                }
+
+                .modal-body {
+                    padding: 20px;
+                    max-height: 60vh;
+                    overflow-y: auto;
+                }
+
+                .modal-body ul {
+                    list-style-type: none;
+                    padding: 0;
+                }
+
+                .modal-body li {
+                    padding: 10px;
+                    border-bottom: 1px solid #ecf0f1;
+                    transition: background-color 0.2s;
+                }
+
+                .modal-body li:last-child {
+                    border-bottom: none;
+                }
+
+                .modal-body li:hover {
+                    background-color: #f8f9fa;
+                }
+
+                @keyframes fadeIn {
+                    from {
+                        opacity: 0;
+                    }
+                    to {
+                        opacity: 1;
+                    }
+                }
+            `;
+            document.head.appendChild(style);
+        </script>
+
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">系统概览</h1>
+        
+        {% if error %}
+            <div class="alert alert-error">{{ error }}</div>
+        {% endif %}
+        
+        <!-- 统计卡片 -->
+        <div class="stats-grid">
+            <div class="stat-card clickable" onclick="viewDetails('shelves')">
+                <div class="stat-label">货架总数</div>
+                <div class="stat-value">{{ stats.total_shelves if stats else 0 }}</div>
+            </div>
+            
+            <div class="stat-card clickable" onclick="viewDetails('categories')">
+                <div class="stat-label">类别总数</div>
+                <div class="stat-value">{{ stats.total_categories if stats else 0 }}</div>
+            </div>
+            
+            <div class="stat-card clickable" onclick="viewDetails('models')">
+                <div class="stat-label">型号总数</div>
+                <div class="stat-value">{{ stats.total_models if stats else 0 }}</div>
+            </div>
+            
+            <div class="stat-card">
+                <div class="stat-label">总库存量</div>
+                <div class="stat-value">{{ stats.total_quantity if stats else 0 }}</div>
+            </div>
+        </div>
+
+
+        
+        <!-- 最近操作 -->
+        <div class="card">
+            <div class="card-title">最近操作记录</div>
+            {% if recent_operations %}
+                {% for op in recent_operations %}
+                    <div class="operation-log">
+                        <div class="operation-time">{{ op.timestamp }}</div>
+                        <div class="operation-desc">
+                            <span class="{% if op.type == '入库' %}inbound{% else %}outbound{% endif %}">
+                                {{ op.type }}
+                            </span>
+                            {{ op.shelf }}/{{ op.category }}/{{ op.model }} x{{ op.quantity }}
+                            {% if op.remark %}<span class="operation-remark">{{ op.remark }}</span>{% endif %}
+                        </div>
+                    </div>
+                {% endfor %}
+            {% else %}
+                <p style="color: #7f8c8d; text-align: center;">暂无操作记录</p>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

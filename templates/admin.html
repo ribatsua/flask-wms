@@ -1,0 +1,477 @@
+{% extends "base.html" %}
+
+{% block title %}管理员模式 - 库存及台账管理系统{% endblock %}
+
+{% block extra_js %}
+<script>
+    let adminMode = false;
+    let adminInventoryData = {};
+    
+    function showAdminLogin() {
+        const password = prompt('请输入管理员密码:');
+        if (!password) return;
+        
+        fetch('/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: password })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                adminMode = true;
+                document.getElementById('admin-mode-indicator').style.display = 'block';
+                document.getElementById('admin-login-btn').style.display = 'none';
+                document.getElementById('admin-controls').style.display = 'block';
+                
+                loadAdminInventory();
+                showMessage('管理员模式已启用', 'success');
+                updateStatus('管理员模式已启用');
+            } else {
+                showMessage('密码错误', 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('登录失败', 'error');
+        });
+    }
+    
+    function exitAdminMode() {
+        if (!confirm('确定要退出管理员模式吗？')) {
+            return;
+        }
+        
+        adminMode = false;
+        document.getElementById('admin-mode-indicator').style.display = 'none';
+        document.getElementById('admin-login-btn').style.display = 'block';
+        document.getElementById('admin-controls').style.display = 'none';
+        document.getElementById('admin-tree').innerHTML = '';
+        
+        showMessage('已退出管理员模式', 'info');
+        updateStatus('已退出管理员模式');
+    }
+    
+    async function loadAdminInventory() {
+        try {
+            const response = await fetch('/api/admin/refresh');
+            const data = await response.json();
+            
+            if (data.error) {
+                showMessage('加载库存失败: ' + data.error, 'error');
+                return;
+            }
+            
+            adminInventoryData = data;
+            displayAdminInventoryTree();
+            updateStatus(`管理员模式 - 已加载库存数据`);
+        } catch (error) {
+            showMessage('加载库存失败', 'error');
+        }
+    }
+    
+    function displayAdminInventoryTree() {
+        const treeContainer = document.getElementById('admin-tree');
+        treeContainer.innerHTML = '';
+        
+        if (Object.keys(adminInventoryData).length === 0) {
+            treeContainer.innerHTML = '<p style="color: #7f8c8d; text-align: center;">暂无库存数据</p>';
+            return;
+        }
+        
+        const treeList = document.createElement('ul');
+        treeList.className = 'tree-view';
+        
+        for (const [shelf, categories] of Object.entries(adminInventoryData)) {
+            const shelfItem = document.createElement('li');
+            shelfItem.innerHTML = `
+                <div class="folder" onclick="toggleFolder(this)">
+                    📦 货架: ${shelf}
+                </div>
+            `;
+            
+            const categoryList = document.createElement('ul');
+            categoryList.style.display = 'none';
+            
+            for (const [category, models] of Object.entries(categories)) {
+                const categoryItem = document.createElement('li');
+                categoryItem.innerHTML = `
+                    <div class="folder" onclick="toggleFolder(this)">
+                        📁 类别: ${category}
+                    </div>
+                `;
+                
+                const modelList = document.createElement('ul');
+                modelList.style.display = 'none';
+                
+                for (const [model, itemData] of Object.entries(models)) {
+                    const modelItem = document.createElement('li');
+                    modelItem.innerHTML = `
+                        <div class="file" onclick="selectItem('${shelf}', '${category}', '${model}', ${itemData.quantity}, '${itemData.description || ''}')">
+                            📄 型号: ${model} (数量: ${itemData.quantity})
+                        </div>
+                    `;
+                    modelItem.dataset.shelf = shelf;
+                    modelItem.dataset.category = category;
+                    modelItem.dataset.model = model;
+                    modelList.appendChild(modelItem);
+                }
+                
+                categoryItem.appendChild(modelList);
+                categoryList.appendChild(categoryItem);
+            }
+            
+            shelfItem.appendChild(categoryList);
+            treeList.appendChild(shelfItem);
+        }
+        
+        treeContainer.appendChild(treeList);
+    }
+    
+    function toggleFolder(element) {
+        const list = element.parentElement.querySelector('ul');
+        if (list) {
+            list.style.display = list.style.display === 'none' ? 'block' : 'none';
+        }
+    }
+    
+    let selectedItem = null;
+    
+    function selectItem(shelf, category, model, quantity, description) {
+        selectedItem = { shelf, category, model, quantity, description };
+        
+        // 更新选中状态
+        document.querySelectorAll('.file').forEach(el => el.classList.remove('selected'));
+        event.target.classList.add('selected');
+        
+        // 显示选中信息
+        document.getElementById('selected-item-info').textContent = 
+            `${shelf}/${category}/${model} (数量: ${quantity})`;
+        
+        // 启用操作按钮
+        document.getElementById('edit-quantity-btn').disabled = false;
+        document.getElementById('edit-item-btn').disabled = false;
+        document.getElementById('delete-item-btn').disabled = false;
+    }
+    
+    function showEditQuantityDialog() {
+        if (!selectedItem) {
+            showMessage('请先选择一个物品', 'warning');
+            return;
+        }
+        
+        const newQuantity = prompt(`修改数量 (${selectedItem.model}):`, selectedItem.quantity);
+        if (newQuantity === null) return;
+        
+        const quantity = parseInt(newQuantity);
+        if (isNaN(quantity) || quantity < 0) {
+            showMessage('请输入有效的数量', 'error');
+            return;
+        }
+        
+        fetch('/api/admin/update_quantity', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                shelf: selectedItem.shelf,
+                category: selectedItem.category,
+                model: selectedItem.model,
+                quantity: quantity
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showMessage('修改成功: ' + result.message, 'success');
+                loadAdminInventory();
+            } else {
+                showMessage('修改失败: ' + (result.error || result.message), 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('请求失败', 'error');
+        });
+    }
+    
+    function showEditItemDialog() {
+        if (!selectedItem) {
+            showMessage('请先选择一个物品', 'warning');
+            return;
+        }
+        
+        // 创建编辑对话框
+        const dialogHtml = `
+            <div id="edit-item-dialog" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.5); z-index: 1000; display: flex; justify-content: center; align-items: center;">
+                <div style="background-color: white; padding: 20px; border-radius: 4px; width: 400px;">
+                    <h3 style="margin-bottom: 20px; color: #2c3e50;">编辑物品</h3>
+                    
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px; color: #555;">货架</label>
+                        <input type="text" id="edit-shelf" value="${selectedItem.shelf}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                    </div>
+                    
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px; color: #555;">类别</label>
+                        <input type="text" id="edit-category" value="${selectedItem.category}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                    </div>
+                    
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px; color: #555;">型号</label>
+                        <input type="text" id="edit-model" value="${selectedItem.model}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                    </div>
+                    
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px; color: #555;">数量</label>
+                        <input type="number" id="edit-quantity" value="${selectedItem.quantity}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;" min="0">
+                    </div>
+                    
+                    <div style="margin-bottom: 20px;">
+                        <label style="display: block; margin-bottom: 5px; color: #555;">描述</label>
+                        <textarea id="edit-description" rows="3" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">${selectedItem.description || ''}</textarea>
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                        <button onclick="closeEditItemDialog()" style="padding: 8px 16px; border: 1px solid #ddd; border-radius: 4px; background-color: #f5f5f5; cursor: pointer;">取消</button>
+                        <button onclick="saveItemEdit()" style="padding: 8px 16px; border: 1px solid #ddd; border-radius: 4px; background-color: #3498db; color: white; cursor: pointer;">保存</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        
+        // 添加对话框到页面
+        document.body.insertAdjacentHTML('beforeend', dialogHtml);
+    }
+    
+    function closeEditItemDialog() {
+        const dialog = document.getElementById('edit-item-dialog');
+        if (dialog) {
+            dialog.remove();
+        }
+    }
+    
+    function saveItemEdit() {
+        const newShelf = document.getElementById('edit-shelf').value;
+        const newCategory = document.getElementById('edit-category').value;
+        const newModel = document.getElementById('edit-model').value;
+        const newQuantity = parseInt(document.getElementById('edit-quantity').value);
+        const newDescription = document.getElementById('edit-description').value;
+        
+        if (isNaN(newQuantity) || newQuantity < 0) {
+            showMessage('请输入有效的数量', 'error');
+            return;
+        }
+        
+        if (!newShelf.trim() || !newCategory.trim() || !newModel.trim()) {
+            showMessage('货架、类别和型号不能为空', 'error');
+            return;
+        }
+        
+        // 保存修改
+        fetch('/api/admin/update_item', { 
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                old_shelf: selectedItem.shelf,
+                old_category: selectedItem.category,
+                old_model: selectedItem.model,
+                new_shelf: newShelf.trim(),
+                new_category: newCategory.trim(),
+                new_model: newModel.trim(),
+                new_quantity: newQuantity,
+                new_description: newDescription.trim()
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showMessage('修改成功: ' + result.message, 'success');
+                loadAdminInventory();
+                closeEditItemDialog();
+            } else {
+                showMessage('修改失败: ' + (result.error || result.message), 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('请求失败', 'error');
+        });
+    }
+    
+    function showDeleteItemDialog() {
+        if (!selectedItem) {
+            showMessage('请先选择一个物品', 'warning');
+            return;
+        }
+        
+        if (!confirm(`确定要删除 ${selectedItem.shelf}/${selectedItem.category}/${selectedItem.model} 吗？`)) {
+            return;
+        }
+        
+        fetch('/api/admin/delete_item', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                shelf: selectedItem.shelf,
+                category: selectedItem.category,
+                model: selectedItem.model
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showMessage('删除成功: ' + result.message, 'success');
+                loadAdminInventory();
+                selectedItem = null;
+                document.getElementById('selected-item-info').textContent = '未选择物品';
+                document.getElementById('edit-quantity-btn').disabled = true;
+                document.getElementById('edit-item-btn').disabled = true;
+                document.getElementById('delete-item-btn').disabled = true;
+            } else {
+                showMessage('删除失败: ' + (result.error || result.message), 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('请求失败', 'error');
+        });
+    }
+    
+    function showClearInventoryDialog() {
+        if (!confirm('确定要清空所有库存吗？此操作不可撤销！')) {
+            return;
+        }
+        
+        if (!confirm('再次确认：您确定要清空所有库存吗？所有数据将被永久删除！')) {
+            return;
+        }
+        
+        fetch('/api/admin/clear_inventory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showMessage('清空成功: ' + result.message, 'success');
+                loadAdminInventory();
+            } else {
+                showMessage('清空失败: ' + (result.error || result.message), 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('请求失败', 'error');
+        });
+    }
+    
+    // 页面加载时设置初始状态
+    document.addEventListener('DOMContentLoaded', function() {
+        document.getElementById('admin-mode-indicator').style.display = 'none';
+        document.getElementById('admin-controls').style.display = 'none';
+        document.getElementById('edit-quantity-btn').disabled = true;
+        document.getElementById('edit-item-btn').disabled = true;
+        document.getElementById('delete-item-btn').disabled = true;
+    });
+</script>
+{% endblock %}
+
+{% block content %}
+    <div class="content admin-only">
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">管理员模式</h1>
+        
+        <!-- 管理员登录 -->
+        <div class="card">
+            <div class="card-title">管理员控制</div>
+            
+            <div id="admin-mode-indicator" style="margin-bottom: 15px;">
+                <div class="alert alert-warning" style="margin-bottom: 10px;">
+                    <strong>⚠️ 管理员模式已启用</strong> - 请谨慎操作
+                </div>
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                <button id="admin-login-btn" class="btn btn-warning" onclick="showAdminLogin()">
+                    🔑 进入管理员模式
+                </button>
+                <button class="btn" onclick="exitAdminMode()" style="display: none;">
+                    🚪 退出管理员模式
+                </button>
+            </div>
+        </div>
+        
+        <!-- 管理员操作区域 -->
+        <div id="admin-controls" style="display: none;">
+            <!-- 库存管理 -->
+            <div class="card">
+                <div class="card-title">库存管理</div>
+                
+                <div style="margin-bottom: 15px;">
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <button class="btn" onclick="loadAdminInventory()">🔄 刷新库存</button>
+                        <button class="btn btn-danger" onclick="showClearInventoryDialog()">🗑️ 清空库存</button>
+                    </div>
+                    
+                    <div style="margin-bottom: 10px;">
+                        <strong>选中的物品:</strong> <span id="selected-item-info" style="color: #7f8c8d;">未选择物品</span>
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px;">
+                        <button id="edit-quantity-btn" class="btn" onclick="showEditQuantityDialog()">✏️ 修改数量</button>
+                        <button id="edit-item-btn" class="btn" onclick="showEditItemDialog()">📝 编辑物品</button>
+                        <button id="delete-item-btn" class="btn btn-danger" onclick="showDeleteItemDialog()">🗑️ 删除物品</button>
+                    </div>
+                </div>
+                
+                <div class="table-wrapper" style="max-height: 500px; overflow-y: auto;">
+                    <div id="admin-tree"></div>
+                </div>
+            </div>
+            
+            <!-- 权限管理 -->
+            <div class="card">
+                <div class="card-title">权限管理</div>
+                <div style="color: #555;">
+
+                </div>
+            </div>
+            
+            <!-- 系统信息 -->
+            <div class="card">
+                <div class="card-title">系统信息</div>
+                <div style="color: #555;">
+                    <p><strong>管理员功能说明:</strong></p>
+                    <p>1. 修改数量: 直接修改物品的库存数量</p>
+                    <p>2. 编辑物品: 修改物品的货架、类别、型号等信息</p>
+                    <p>3. 删除物品: 从库存中删除选中的物品</p>
+                    <p>4. 清空库存: 删除所有库存数据（谨慎使用）</p>
+                    <p style="color: #e74c3c; margin-top: 10px;">
+                        ⚠️ 注意: 管理员操作不可撤销，请谨慎操作！
+                    </p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- 未登录时的提示 -->
+        <div id="admin-login-prompt" style="text-align: center; padding: 40px;">
+            <h3 style="color: #7f8c8d; margin-bottom: 20px;">管理员模式未启用</h3>
+            <p style="color: #7f8c8d; margin-bottom: 20px;">
+                需要管理员权限才能访问此页面。
+            </p>
+            <button class="btn btn-warning" onclick="showAdminLogin()">
+                🔑 点击这里登录管理员模式
+            </button>
+        </div>
+    </div>
+    
+    <script>
+        // 根据管理员模式状态显示/隐藏内容
+        document.addEventListener('DOMContentLoaded', function() {
+            const adminControls = document.getElementById('admin-controls');
+            const adminLoginPrompt = document.getElementById('admin-login-prompt');
+            
+            if (adminMode) {
+                adminControls.style.display = 'block';
+                adminLoginPrompt.style.display = 'none';
+            } else {
+                adminControls.style.display = 'none';
+                adminLoginPrompt.style.display = 'block';
+            }
+        });
+    </script>
+{% endblock %}

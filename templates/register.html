@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+
+{% block title %}物品注册 - 库存管理系统{% endblock %}
+
+{% block extra_js %}
+<script>
+    async function generateQR() {
+        const shelf = document.getElementById('shelf').value;
+        const category = document.getElementById('category').value;
+        const model = document.getElementById('model').value;
+        const description = document.getElementById('description').value;
+        const quantity = document.getElementById('quantity').value;
+        
+        if (!shelf || !category || !model) {
+            showMessage('请填写货架、类别和型号', 'error');
+            return;
+        }
+        
+        // 生成二维码
+        const qrData = {
+            shelf: shelf,
+            category: category,
+            model: model,
+            description: description
+        };
+        
+        try {
+            const response = await fetch('/api/generate_qr', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(qrData)
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                // 显示二维码
+                const qrContainer = document.getElementById('qr-container');
+                // 使用返回的base64格式二维码图片
+                const qrSrc = result.qr_code;
+                qrContainer.innerHTML = `
+                    <div style="text-align: center;">
+                        <h3 style="margin-bottom: 10px;">生成的二维码</h3>
+                        <img src="${qrSrc}" class="qr-code" alt="二维码">
+                        <p style="margin-top: 10px; color: #7f8c8d;">
+                            文件名: ${result.filename}<br>
+                            货架: ${shelf} | 类别: ${category} | 型号: ${model}
+                        </p>
+                    </div>
+                `;
+                
+                showMessage('二维码生成成功！', 'success');
+                
+                // 如果数量大于0，添加到库存
+                const qty = parseInt(quantity);
+                if (!isNaN(qty) && qty > 0) {
+                    addToInventory(shelf, category, model, description, qty);
+                }
+            } else {
+                showMessage('生成失败: ' + (result.error || result.message), 'error');
+            }
+        } catch (error) {
+            showMessage('请求失败: ' + error.message, 'error');
+        }
+    }
+    
+    function addToInventory(shelf, category, model, description, quantity) {
+        // 获取语音开关状态
+        const voiceEnabled = localStorage.getItem('voiceEnabled') !== 'false';
+        
+        const data = {
+            operation: 'inbound',
+            shelf: shelf,
+            category: category,
+            model: model,
+            description: description,
+            quantity: quantity,
+            voice_enabled: voiceEnabled
+        };
+        
+        fetch('/api/operation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showMessage('添加到库存成功: ' + result.message, 'success');
+            } else {
+                showMessage('添加到库存失败: ' + (result.error || result.message), 'error');
+            }
+        })
+        .catch(error => {
+            showMessage('网络请求失败: ' + error.message, 'error');
+        });
+    }
+    
+    function addToInventoryOnly() {
+        const shelf = document.getElementById('shelf').value;
+        const category = document.getElementById('category').value;
+        const model = document.getElementById('model').value;
+        const description = document.getElementById('description').value;
+        const quantity = document.getElementById('quantity').value;
+        
+        if (!shelf || !category || !model) {
+            showMessage('请填写货架、类别和型号', 'error');
+            return;
+        }
+        
+        const qty = parseInt(quantity);
+        if (isNaN(qty) || qty < 0) {
+            showMessage('请输入有效的数量', 'error');
+            return;
+        }
+        
+        addToInventory(shelf, category, model, description, qty);
+    }
+    
+    function clearForm() {
+        document.getElementById('shelf').value = '';
+        document.getElementById('category').value = '';
+        document.getElementById('model').value = '';
+        document.getElementById('description').value = '';
+        document.getElementById('quantity').value = '0';
+        document.getElementById('qr-container').innerHTML = `
+            <p style="color: #7f8c8d; text-align: center;">填写物品信息后点击"生成二维码"</p>
+        `;
+    }
+</script>
+{% endblock %}
+
+{% block content %}
+    <div class="content">
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">物品注册</h1>
+        
+        <!-- 注册表单 -->
+        <div class="card">
+            <div class="card-title">物品信息</div>
+            
+            <div class="form-group">
+                <label for="shelf">货架:</label>
+                <input type="text" id="shelf" class="form-control" placeholder="请输入货架号" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="category">类别:</label>
+                <input type="text" id="category" class="form-control" placeholder="请输入类别" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="model">型号:</label>
+                <input type="text" id="model" class="form-control" placeholder="请输入型号" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="description">描述:</label>
+                <textarea id="description" class="form-control" placeholder="请输入物品描述" rows="3"></textarea>
+            </div>
+            
+            <div class="form-group">
+                <label for="quantity">初始数量:</label>
+                <input type="number" id="quantity" class="form-control" value="0" min="0">
+                <small style="color: #7f8c8d;">注: 数量为0时只生成二维码不添加到库存</small>
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <button class="btn" onclick="generateQR()">生成二维码</button>
+                <button class="btn btn-success" onclick="addToInventoryOnly()">添加到库存</button>
+                <button class="btn" onclick="clearForm()">清空表单</button>
+            </div>
+        </div>
+        
+        <!-- 二维码显示区域 -->
+        <div class="card">
+            <div class="card-title">二维码预览</div>
+            <div id="qr-container" style="text-align: center;">
+                <p style="color: #7f8c8d; text-align: center;">填写物品信息后点击"生成二维码"</p>
+            </div>
+        </div>
+        
+        <!-- 使用说明 -->
+        <div class="card">
+            <div class="card-title">使用说明</div>
+            <div style="color: #555;">
+                <p>1. 填写物品的货架、类别、型号和描述信息</p>
+                <p>2. 设置初始数量（如果为0，只生成二维码不添加到库存）</p>
+                <p>3. 点击"生成二维码"按钮创建二维码图片</p>
+                <p>4. 二维码将保存在服务器，可以下载或打印</p>
+                <p>5. 使用扫码管理功能扫描二维码进行入库/出库操作</p>
+            </div>
+        </div>
+    </div>
+{% endblock %}

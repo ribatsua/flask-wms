@@ -1,0 +1,695 @@
+{% extends "base.html" %}
+
+{% block title %}扫码管理 - 库存管理系统{% endblock %}
+
+{% block extra_js %}
+<script src="https://unpkg.com/@zxing/library@latest"></script>
+<script>
+    // 前端扫描相关变量
+    let codeReader = null;
+    let currentDeviceId = null;
+    // 显示文字提示
+    function showNotification(message, type) {
+        const textEnabled = localStorage.getItem('textEnabled') !== 'false';
+        if (!textEnabled) return;
+
+        // 确保提示消息容器存在
+        let container = document.getElementById('notificationContainer');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'notificationContainer';
+            container.style.cssText = 'position: fixed; top: 20px; right: 20px; z-index: 1000;';
+            document.body.appendChild(container);
+        }
+
+        const notification = document.createElement('div');
+        notification.style.cssText = `
+            padding: 12px 20px;
+            border-radius: 6px;
+            margin-bottom: 10px;
+            color: white;
+            font-weight: 500;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            animation: slideIn 0.3s ease-out;
+        `;
+
+        if (type === 'success') {
+            notification.style.backgroundColor = '#27ae60';
+        } else if (type === 'error') {
+            notification.style.backgroundColor = '#e74c3c';
+        } else {
+            notification.style.backgroundColor = '#3498db';
+        }
+
+        notification.textContent = message;
+        container.appendChild(notification);
+
+        // 3秒后自动移除
+        setTimeout(() => {
+            notification.style.animation = 'slideOut 0.3s ease-out';
+            setTimeout(() => {
+                container.removeChild(notification);
+            }, 300);
+        }, 3000);
+    }
+
+    // 添加动画样式
+    function addNotificationStyles() {
+        if (!document.querySelector('style[data-notification-animation]')) {
+            const style = document.createElement('style');
+            style.setAttribute('data-notification-animation', 'true');
+            style.textContent = `
+                @keyframes slideIn {
+                    from {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                    to {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                }
+
+                @keyframes slideOut {
+                    from {
+                        transform: translateX(0);
+                        opacity: 1;
+                    }
+                    to {
+                        transform: translateX(100%);
+                        opacity: 0;
+                    }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+    }
+
+    let currentMode = 'inbound';
+    let currentScanMode = 'backend'; // 默认使用后端方案
+    let lastScannedItem = null;
+    let scanning = false;
+    let scanInterval = null;
+    
+    function switchMode(mode) {
+        currentMode = mode;
+        document.getElementById('mode-display').textContent = mode === 'inbound' ? '入库模式' : '出库模式';
+        
+        // 显示/隐藏入库数量输入
+        const quantityControls = document.getElementById('quantity-controls');
+        quantityControls.style.display = mode === 'inbound' ? 'block' : 'none';
+    }
+
+    // 处理扫描到的二维码
+    function processQRCode(code) {
+        if (!code) return;
+        
+        // 避免重复扫描
+        if (lastScannedItem === code) {
+            return;
+        }
+        lastScannedItem = code;
+        
+        // 解析二维码内容
+        const parts = code.split(':');
+        if (parts.length >= 3) {
+            const item = {
+                shelf: parts[0] || '',
+                category: parts[1] || '',
+                model: parts[2] || '',
+                description: parts.slice(3).join(':') || ''
+            };
+            
+            // 根据当前模式执行相应操作
+            if (currentMode === 'inbound') {
+                // 入库模式：直接添加到库存
+                const quantity = parseInt(document.getElementById('quantity-input').value) || 1;
+                addToInventory(item, quantity);
+            } else {
+                // 出库模式：从库存移除
+                removeFromInventory(item);
+            }
+        } else {
+            showNotification('无效的二维码格式', 'error');
+        }
+        
+        // 清除重复扫描的标记
+        setTimeout(() => {
+            lastScannedItem = null;
+        }, 3000);
+    }
+
+    // 添加到库存
+    function addToInventory(item, quantity) {
+        // 获取语音开关状态
+        var voiceEnabled = localStorage.getItem('voiceEnabled') !== 'false';
+        
+        fetch('/api/operation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                operation: 'inbound',
+                shelf: item.shelf,
+                category: item.category,
+                model: item.model,
+                description: item.description,
+                quantity: quantity,
+                voice_enabled: voiceEnabled
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                addToLog(`入库成功: ${item.model} x${quantity}`);
+                updateStatus(`入库成功: ${item.model} x${quantity}`);
+                showNotification(`${item.model} 入库成功`, 'success');
+                // 播放成功声音
+                playSound('success');
+                
+                // 清空输入
+                document.getElementById('quantity-input').value = '1';
+                lastScannedItem = null;
+            } else {
+                showNotification(`入库失败: ${result.error || result.message}`, 'error');
+                // 播放错误声音
+                playSound('error');
+            }
+        })
+        .catch(error => {
+            showNotification('网络请求失败', 'error');
+        });
+    }
+
+    // 从库存移除
+    function removeFromInventory(item) {
+        // 获取语音开关状态
+        var voiceEnabled = localStorage.getItem('voiceEnabled') !== 'false';
+        
+        fetch('/api/operation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                operation: 'outbound',
+                shelf: item.shelf,
+                category: item.category,
+                model: item.model,
+                description: item.description,
+                voice_enabled: voiceEnabled
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                addToLog(`出库成功: ${item.model}`);
+                updateStatus(`出库成功: ${item.model}`);
+                showNotification(`${item.model} 出库成功`, 'success');
+                // 播放成功声音
+                playSound('success');
+                
+                lastScannedItem = null;
+            } else {
+                showNotification(`出库失败: ${result.error || result.message}`, 'error');
+                // 播放错误声音
+                playSound('error');
+            }
+        })
+        .catch(error => {
+            showNotification('网络请求失败', 'error');
+        });
+    }
+
+    // 确认入库（手动输入数量）
+    function confirmInbound() {
+        // 这个功能暂时保留，但主要使用扫码入库
+        showNotification('请使用扫码方式进行入库操作', 'info');
+    }
+
+    // 添加到日志
+    function addToLog(message) {
+        const logText = document.getElementById('log-text');
+        const timestamp = new Date().toLocaleString('zh-CN');
+        logText.textContent += `[${timestamp}] ${message}\n`;
+        
+        // 滚动到日志底部
+        logText.scrollTop = logText.scrollHeight;
+    }
+
+    // 更新状态
+    function updateStatus(message) {
+        // 可以在这里更新页面状态显示
+        console.log('状态更新:', message);
+    }
+
+    // 播放声音
+    function playSound(type) {
+        // 在实际Web应用中，音频播放应该在前端实现
+        // 这里可以添加Web Audio API的代码
+        console.log(`播放声音: ${type}`);
+    }
+
+    // 前端扫描方案 - 初始化
+    function initFrontendScan() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            showNotification('浏览器不支持摄像头访问，请使用HTTPS协议并在支持的浏览器中运行', 'error');
+            return;
+        }
+
+        codeReader = new ZXing.BrowserMultiFormatReader();
+        
+        // 获取可用摄像头设备
+        codeReader.listVideoInputDevices()
+            .then(videoInputDevices => {
+                const selectElement = document.getElementById('frontend-camera-select');
+                selectElement.innerHTML = '';
+                
+                videoInputDevices.forEach((device, index) => {
+                    const option = document.createElement('option');
+                    option.value = device.deviceId;
+                    option.text = device.label || `摄像头 ${index + 1}`;
+                    selectElement.appendChild(option);
+                });
+
+                if (videoInputDevices.length > 0) {
+                    currentDeviceId = videoInputDevices[0].deviceId;
+                }
+            })
+            .catch(err => {
+                showNotification('获取摄像头列表失败: ' + err.message, 'error');
+            });
+    }
+
+    // 前端扫描方案 - 开始扫描
+    function startFrontendScanning() {
+        if (scanning) return;
+
+        if (!codeReader) {
+            initFrontendScan();
+            if (!codeReader) return;
+        }
+
+        const videoElement = document.getElementById('frontend-video');
+        const canvasElement = document.getElementById('frontend-canvas');
+
+        try {
+            // 调用decodeFromVideoDevice方法
+            // 注意：ZXing JavaScript库的decodeFromVideoDevice方法的回调函数只有一个参数
+            const decodingPromise = codeReader.decodeFromVideoDevice(
+                currentDeviceId, 
+                videoElement, 
+                (result, err) => {
+                    if (result) {
+                        // 扫描到二维码，处理
+                        processQRCode(result.text);
+                    }
+                    if (err && !(err instanceof ZXing.NotFoundException)) {
+                        console.error('扫描错误:', err);
+                    }
+                }
+            );
+
+            // 设置扫描状态和按钮状态（无论是否返回Promise）
+            scanning = true;
+            
+            // 更新按钮状态
+            const startBtn = document.getElementById(currentScanMode === 'frontend' ? 'frontend-start-scan-btn' : 'backend-start-scan-btn');
+            const stopBtn = document.getElementById(currentScanMode === 'frontend' ? 'frontend-stop-scan-btn' : 'backend-stop-scan-btn');
+            if (startBtn) startBtn.disabled = true;
+            if (stopBtn) stopBtn.disabled = false;
+            
+            showNotification('前端扫描已开始', 'success');
+            
+            // 检查是否返回Promise，如果是则处理可能的错误
+            if (decodingPromise && typeof decodingPromise.then === 'function') {
+                decodingPromise.catch(err => {
+                    console.error('扫描过程中出错:', err);
+                    // 不显示错误通知，因为扫描过程中可能会有正常的NotFoundError
+                });
+            }
+        } catch (err) {
+            console.error('启动扫描异常:', err);
+            showNotification('前端扫描启动失败: ' + (err ? err.message || err : '未知错误'), 'error');
+        }
+    }
+
+    // 前端扫描方案 - 停止扫描
+    function stopFrontendScanning() {
+        if (!scanning) return;
+
+        // 1. 首先标记扫描为停止状态
+        scanning = false;
+
+        // 2. 重置ZXing扫描器
+        if (codeReader) {
+            try {
+                codeReader.reset();
+                console.log('ZXing扫描器已重置');
+            } catch (err) {
+                console.error('重置ZXing扫描器失败:', err);
+            }
+        }
+
+        // 3. 释放摄像头资源
+        const videoElement = document.getElementById('frontend-video');
+        if (videoElement) {
+            // 停止所有视频轨道
+            if (videoElement.srcObject) {
+                const stream = videoElement.srcObject;
+                const tracks = stream.getTracks();
+                
+                tracks.forEach(track => {
+                    track.stop();
+                    console.log('视频轨道已停止:', track.kind);
+                });
+                
+                videoElement.srcObject = null;
+                console.log('摄像头资源已释放');
+            }
+        }
+
+        // 4. 更新UI状态
+        // 更新按钮状态
+        const startBtn = document.getElementById('frontend-start-scan-btn');
+        const stopBtn = document.getElementById('frontend-stop-scan-btn');
+        if (startBtn) startBtn.disabled = false;
+        if (stopBtn) stopBtn.disabled = true;
+        
+        // 清除画布
+        const canvasElement = document.getElementById('frontend-canvas');
+        if (canvasElement) {
+            const ctx = canvasElement.getContext('2d');
+            if (ctx) {
+                ctx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            }
+        }
+        
+        showNotification('前端扫描已停止', 'success');
+        console.log('前端扫描停止过程已完成');
+    }
+
+    // 切换扫描方案
+    function switchScanMode(mode) {
+        currentScanMode = mode;
+
+        // 停止当前的扫描
+        if (scanning) {
+            stopScanning();
+        }
+
+        // 显示/隐藏相应的UI
+        if (mode === 'frontend') {
+            document.getElementById('backend-scan-ui').style.display = 'none';
+            document.getElementById('frontend-scan-ui').style.display = 'block';
+            
+            // 初始化前端扫描
+            initFrontendScan();
+        } else {
+            document.getElementById('backend-scan-ui').style.display = 'block';
+            document.getElementById('frontend-scan-ui').style.display = 'none';
+        }
+
+        // 更新按钮状态
+        document.querySelectorAll('.scan-mode-btn').forEach(btn => {
+            btn.classList.remove('active');
+        });
+        document.querySelector(`[data-mode="${mode}"]`).classList.add('active');
+    }
+
+    // 启动扫描
+    function startScanning() {
+        if (currentScanMode === 'frontend') {
+            startFrontendScanning();
+        } else {
+            startBackendScanning();
+        }
+    }
+    
+    // 停止扫描
+    function stopScanning() {
+        if (currentScanMode === 'frontend') {
+            stopFrontendScanning();
+        } else {
+            stopBackendScanning();
+        }
+    }
+
+    // 后端扫描方案 - 开始扫描
+    function startBackendScanning() {
+        if (scanning) return;
+        
+        // 启动摄像头
+        fetch('/api/camera/start')
+            .then(response => response.json())
+            .then(result => {
+                if (result.success) {
+                    scanning = true;
+                    
+                    // 更新按钮状态
+                    document.getElementById('backend-start-scan-btn').disabled = true;
+                    document.getElementById('backend-stop-scan-btn').disabled = false;
+                    
+                    // 开始定期检查扫描结果
+                    scanInterval = setInterval(checkScanResult, 500);
+                    
+                    showNotification('后端扫描已开始', 'success');
+                } else {
+                    showNotification('后端扫描启动失败: ' + (result.error || ''), 'error');
+                }
+            })
+            .catch(error => {
+                showNotification('后端扫描启动失败: ' + error.message, 'error');
+            });
+    }
+    
+    // 后端扫描方案 - 停止扫描
+    function stopBackendScanning() {
+        if (!scanning) return;
+        
+        // 停止摄像头
+        fetch('/api/camera/stop')
+            .then(response => response.json())
+            .then(result => {
+                if (result.success) {
+                    // 清理扫描间隔
+                    if (scanInterval) {
+                        clearInterval(scanInterval);
+                        scanInterval = null;
+                    }
+                    
+                    scanning = false;
+                    
+                    // 更新按钮状态
+                    document.getElementById('backend-start-scan-btn').disabled = false;
+                    document.getElementById('backend-stop-scan-btn').disabled = true;
+                    
+                    showNotification('后端扫描已停止', 'success');
+                } else {
+                    showNotification('后端扫描停止失败: ' + (result.error || ''), 'error');
+                }
+            })
+            .catch(error => {
+                showNotification('后端扫描停止失败: ' + error.message, 'error');
+            });
+    }
+    
+    // 检查后端扫描结果
+    function checkScanResult() {
+        if (!scanning || currentScanMode !== 'backend') return;
+        
+        fetch('/api/scan_qr')
+            .then(response => response.json())
+            .then(result => {
+                if (result.success && result.data) {
+                    // 扫描到二维码，处理
+                    processQRCode(result.data);
+                }
+            })
+            .catch(error => {
+                console.error('检查扫描结果失败:', error);
+            });
+    }
+
+    // 更新摄像头设置（后端方案）
+    function updateCameraSettings() {
+        const cameraSelect = document.getElementById('backend-camera-select');
+        const resolutionSelect = document.getElementById('resolution-select');
+        
+        const cameraId = cameraSelect.value;
+        const resolution = resolutionSelect.value;
+        
+        fetch('/api/camera/set', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                camera_id: cameraId,
+                resolution: resolution
+            })
+        })
+        .then(response => response.json())
+        .then(result => {
+            if (result.success) {
+                showNotification('摄像头设置已更新', 'success');
+                
+                // 如果正在扫描，先停止再重新启动
+                if (scanning) {
+                    stopScanning();
+                    setTimeout(() => {
+                        startScanning();
+                    }, 1000);
+                }
+            } else {
+                showNotification('摄像头设置更新失败: ' + (result.error || ''), 'error');
+            }
+        })
+        .catch(error => {
+            showNotification('摄像头设置更新失败: ' + error.message, 'error');
+        });
+    }
+    
+    // 页面加载时默认选择入库模式
+    document.addEventListener('DOMContentLoaded', function() {
+        // 添加通知动画样式
+        addNotificationStyles();
+        
+        // 切换到入库模式
+        switchMode('inbound');
+    });
+    
+    // 页面卸载时停止扫描
+    window.addEventListener('beforeunload', function() {
+        stopScanning();
+    });
+</script>
+{% endblock %}
+
+{% block content %}
+    <div class="content">
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">扫码管理</h1>
+        
+        <!-- 模式选择 -->
+        <div class="card">
+            <div class="card-title">操作模式</div>
+            <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                <button class="btn mode-btn active" data-mode="inbound" onclick="switchMode('inbound')">入库模式</button>
+                <button class="btn mode-btn" data-mode="outbound" onclick="switchMode('outbound')">出库模式</button>
+            </div>
+            <div style="margin-bottom: 15px;">
+                <strong>当前模式:</strong> <span id="mode-display">入库模式</span>
+            </div>
+        </div>
+        
+
+        
+        <!-- 二维码扫描区域 -->
+        <div class="card">
+            <div class="card-title">二维码扫描</div>
+            <div style="margin-bottom: 15px;">
+                <p>提示: 使用手机或电脑摄像头扫描物品二维码</p>
+                <p>二维码格式: <code>货架:类别:型号:描述</code></p>
+            </div>
+
+            <!-- 扫描方案选择 -->
+            <div style="margin-bottom: 15px;">
+                <div class="card-title" style="font-size: 14px; margin-bottom: 10px;">扫描方案选择</div>
+                <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                    <button class="btn scan-mode-btn active" data-mode="backend" onclick="switchScanMode('backend')">后端扫描</button>
+                    <button class="btn scan-mode-btn" data-mode="frontend" onclick="switchScanMode('frontend')">前端扫描 (推荐手机使用)</button>
+                </div>
+                <div style="font-size: 11px; color: #666;">
+                    提示: 前端扫描支持在HTTPS环境下使用手机摄像头直接扫码，无需额外配置
+                </div>
+            </div>
+            
+            <!-- 后端扫描方案UI -->
+            <div id="backend-scan-ui" style="display: block;">
+                <!-- 摄像头设置 -->
+                <div class="card" style="margin-bottom: 15px; padding: 10px;">
+                    <div class="card-title" style="font-size: 14px; margin-bottom: 10px;">摄像头设置</div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+                        <div style="display: flex; flex-direction: column; gap: 5px;">
+                            <label for="backend-camera-select" style="font-size: 12px;">选择摄像头:</label>
+                            <select id="backend-camera-select" style="font-size: 12px; padding: 4px; min-width: 150px;">
+                                <option value="0">摄像头 1</option>
+                                <option value="1">摄像头 2</option>
+                                <option value="2">摄像头 3</option>
+                                <option value="3">摄像头 4</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 5px;">
+                            <label for="resolution-select" style="font-size: 12px;">分辨率:</label>
+                            <select id="resolution-select" style="font-size: 12px; padding: 4px; min-width: 100px;">
+                                <option value="640x480" selected>640x480</option>
+                                <option value="1280x720">1280x720 (HD)</option>
+                                <option value="1920x1080">1920x1080 (Full HD)</option>
+                                <option value="2560x1440">2560x1440 (2K)</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; align-items: flex-end;">
+                            <button class="btn" style="font-size: 12px; padding: 4px 12px;" onclick="updateCameraSettings()">更新设置</button>
+                        </div>
+                    </div>
+                    <div style="font-size: 11px; color: #666;">
+                        提示: 如果高清摄像头扫描困难，可以尝试降低分辨率或选择其他摄像头
+                    </div>
+                </div>
+                
+                <!-- 摄像头视频流 -->
+                <div style="margin-bottom: 15px;">
+                    <img id="video_feed" src="{{ url_for('video_feed') }}" width="640" height="480" style="border: 1px solid #ccc; border-radius: 4px;" />
+                </div>
+                
+                <!-- 扫描控制按钮 -->
+                <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                    <button id="backend-start-scan-btn" class="btn" onclick="startScanning()">开始扫描</button>
+                    <button id="backend-stop-scan-btn" class="btn" onclick="stopScanning()" disabled>停止扫描</button>
+                </div>
+            </div>
+
+            <!-- 前端扫描方案UI -->
+            <div id="frontend-scan-ui" style="display: none;">
+                <!-- 摄像头选择 -->
+                <div class="card" style="margin-bottom: 15px; padding: 10px;">
+                    <div class="card-title" style="font-size: 14px; margin-bottom: 10px;">摄像头设置</div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+                        <div style="display: flex; flex-direction: column; gap: 5px;">
+                            <label for="frontend-camera-select" style="font-size: 12px;">选择摄像头:</label>
+                            <select id="frontend-camera-select" style="font-size: 12px; padding: 4px; min-width: 150px;">
+                                <option value="">加载中...</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="font-size: 11px; color: #666;">
+                        提示: 前端扫描需要HTTPS环境和浏览器摄像头权限
+                    </div>
+                </div>
+                
+                <!-- 摄像头视频流 -->
+                <div style="margin-bottom: 15px;">
+                    <video id="frontend-video" width="640" height="480" style="border: 1px solid #ccc; border-radius: 4px;" autoplay></video>
+                    <canvas id="frontend-canvas" width="640" height="480" style="display: none;"></canvas>
+                </div>
+                
+                <!-- 扫描控制按钮 -->
+                <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+                    <button id="frontend-start-scan-btn" class="btn" onclick="startScanning()">开始扫描</button>
+                    <button id="frontend-stop-scan-btn" class="btn" onclick="stopScanning()" disabled>停止扫描</button>
+                </div>
+            </div>
+            
+            <div id="quantity-controls">
+                <div class="form-group">
+                    <label for="quantity-input">入库数量:</label>
+                    <input type="number" id="quantity-input" class="form-control" value="1" min="1">
+                </div>
+                <button class="btn btn-success" onclick="confirmInbound()">确认入库</button>
+            </div>
+        </div>
+        
+        <!-- 扫描日志 -->
+        <div class="card">
+            <div class="card-title">扫描日志</div>
+            <div style="background-color: #f8f9fa; padding: 10px; border-radius: 4px; max-height: 300px; overflow-y: auto;">
+                <pre id="log-text" style="margin: 0; font-family: monospace; font-size: 12px; white-space: pre-wrap;"></pre>
+            </div>
+        </div>
+    </div>
+{% endblock %}

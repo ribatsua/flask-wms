@@ -1,0 +1,1189 @@
+{% extends "base.html" %}
+
+{% block title %}统计报表 - 库存管理系统{% endblock %}
+
+{% block extra_css %}
+<style>
+    .filter-section {
+        background-color: #f8f9fa;
+        padding: 15px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+    }
+    
+    .filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 15px;
+        margin-bottom: 10px;
+    }
+    
+    .filter-group {
+        display: flex;
+        flex-direction: column;
+        min-width: 150px;
+    }
+    
+    .filter-group label {
+        margin-bottom: 5px;
+        font-weight: bold;
+        color: #555;
+    }
+    
+    .table-wrapper {
+        max-height: 500px;
+        overflow-y: auto;
+        margin-bottom: 15px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+    }
+    
+    .sortable {
+        cursor: pointer;
+    }
+    
+    .sortable:hover {
+        background-color: #e9ecef;
+    }
+    
+    .log-filter-section {
+        background-color: #f8f9fa;
+        padding: 15px;
+        border-radius: 8px;
+        margin-bottom: 15px;
+    }
+    
+    .log-filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 15px;
+        margin-bottom: 10px;
+    }
+    
+    .log-filter-group {
+        display: flex;
+        flex-direction: column;
+        min-width: 150px;
+    }
+    
+    .log-filter-group label {
+        margin-bottom: 5px;
+        font-weight: bold;
+        color: #555;
+    }
+    
+    .operation-log {
+        border-bottom: 1px solid #eee;
+        padding: 10px 0;
+    }
+    
+    .operation-time {
+        font-size: 12px;
+        color: #666;
+        margin-bottom: 5px;
+    }
+    
+    .operation-desc {
+        font-size: 14px;
+    }
+    
+    .inbound {
+        color: #28a745;
+        font-weight: bold;
+        padding: 2px 6px;
+        border-radius: 3px;
+        background-color: #d4edda;
+    }
+    
+    .outbound {
+        color: #dc3545;
+        font-weight: bold;
+        padding: 2px 6px;
+        border-radius: 3px;
+        background-color: #f8d7da;
+    }
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let inventoryData = [];
+    let filteredData = [];
+    let currentSortColumn = null;
+    let currentSortDirection = 'asc';
+    
+    // 库存分页变量
+    let inventoryCurrentPage = 1;
+    let inventoryPageSize = 10;
+    
+    let operationLogs = [];
+    let filteredOperationLogs = [];
+    
+    // 操作记录分页变量
+    let logsCurrentPage = 1;
+    let logsPageSize = 10;
+    
+    async function loadInventoryData() {
+        try {
+            const response = await fetch('/api/inventory/flat');
+            const data = await response.json();
+            
+            if (data.error) {
+                showMessage('加载数据失败: ' + data.error, 'error');
+                return;
+            }
+            
+            inventoryData = data;
+            filteredData = [...data];
+            
+            // 更新统计信息
+            updateStats(data);
+            
+            // 更新筛选器的下拉选项
+            updateFilterOptions(data);
+            
+            // 显示数据
+            displayInventoryData();
+            
+            updateStatus(`已加载 ${data.length} 条库存记录`);
+        } catch (error) {
+            showMessage('加载数据失败', 'error');
+        }
+    }
+    
+    function updateStats(data) {
+        // 计算统计数据
+        const totalItems = data.length;
+        const totalQuantity = data.reduce((sum, item) => sum + item.quantity, 0);
+        const uniqueShelves = new Set(data.map(item => item.shelf)).size;
+        const uniqueCategories = new Set(data.map(item => item.category)).size;
+        
+        // 更新显示
+        document.getElementById('total-items').textContent = totalItems;
+        document.getElementById('total-quantity').textContent = totalQuantity;
+        document.getElementById('unique-shelves').textContent = uniqueShelves;
+        document.getElementById('unique-categories').textContent = uniqueCategories;
+    }
+    
+    function updateFilterOptions(data) {
+        // 获取所有唯一的货架和类别
+        const shelves = [...new Set(data.map(item => item.shelf))].sort();
+        const categories = [...new Set(data.map(item => item.category))].sort();
+        
+        // 更新货架筛选器
+        const shelfFilter = document.getElementById('filter-shelf');
+        shelfFilter.innerHTML = '<option value="">全部货架</option>';
+        shelves.forEach(shelf => {
+            shelfFilter.innerHTML += `<option value="${shelf}">${shelf}</option>`;
+        });
+        
+        // 更新类别筛选器
+        const categoryFilter = document.getElementById('filter-category');
+        categoryFilter.innerHTML = '<option value="">全部类别</option>';
+        categories.forEach(category => {
+            categoryFilter.innerHTML += `<option value="${category}">${category}</option>`;
+        });
+    }
+    
+    function applyFilters() {
+        const shelfFilter = document.getElementById('filter-shelf').value;
+        const categoryFilter = document.getElementById('filter-category').value;
+        const modelFilter = document.getElementById('filter-model').value.toLowerCase();
+        
+        filteredData = inventoryData.filter(item => {
+            // 货架筛选
+            if (shelfFilter && item.shelf !== shelfFilter) {
+                return false;
+            }
+            
+            // 类别筛选
+            if (categoryFilter && item.category !== categoryFilter) {
+                return false;
+            }
+            
+            // 型号筛选
+            if (modelFilter && !item.model.toLowerCase().includes(modelFilter)) {
+                return false;
+            }
+            
+            return true;
+        });
+        
+        // 应用筛选后跳回第一页
+        inventoryCurrentPage = 1;
+        
+        displayInventoryData();
+        updateStatus(`筛选结果: ${filteredData.length} 条记录`);
+    }
+    
+    function clearFilters() {
+        document.getElementById('filter-shelf').value = '';
+        document.getElementById('filter-category').value = '';
+        document.getElementById('filter-model').value = '';
+        
+        filteredData = [...inventoryData];
+        displayInventoryData();
+        updateStatus(`已清除筛选，显示全部 ${inventoryData.length} 条记录`);
+    }
+    
+    function displayInventoryData() {
+        const tbody = document.getElementById('inventory-tbody');
+        tbody.innerHTML = '';
+        
+        if (filteredData.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="6" style="text-align: center; color: #7f8c8d; padding: 20px;">
+                        没有找到匹配的数据
+                    </td>
+                </tr>
+            `;
+            updateInventoryPagination();
+            return;
+        }
+        
+        // 如果有排序要求，先排序
+        if (currentSortColumn) {
+            filteredData.sort((a, b) => {
+                let aValue = a[currentSortColumn];
+                let bValue = b[currentSortColumn];
+                
+                // 如果是数字类型，转换为数字比较
+                if (currentSortColumn === 'quantity') {
+                    aValue = parseInt(aValue);
+                    bValue = parseInt(bValue);
+                }
+                
+                if (currentSortDirection === 'asc') {
+                    return aValue > bValue ? 1 : -1;
+                } else {
+                    return aValue < bValue ? 1 : -1;
+                }
+            });
+        }
+        
+        // 计算分页数据
+        const startIndex = (inventoryCurrentPage - 1) * inventoryPageSize;
+        const endIndex = startIndex + inventoryPageSize;
+        const paginatedData = filteredData.slice(startIndex, endIndex);
+        
+        paginatedData.forEach(item => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${item.shelf}</td>
+                <td>${item.category}</td>
+                <td>${item.model}</td>
+                <td>${item.quantity}</td>
+                <td>${item.description || '-'}</td>
+                <td>${item.created_time || '-'}</td>
+            `;
+            tbody.appendChild(row);
+        });
+        
+        // 更新分页控件
+        updateInventoryPagination();
+    }
+    
+    function updateInventoryPagination() {
+        const totalPages = Math.ceil(filteredData.length / inventoryPageSize);
+        const paginationContainer = document.getElementById('inventory-pagination');
+        
+        let paginationHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+                <div>
+                    显示 ${((inventoryCurrentPage - 1) * inventoryPageSize) + 1} 到 ${Math.min(inventoryCurrentPage * inventoryPageSize, filteredData.length)} 条，共 ${filteredData.length} 条记录
+                </div>
+                <div style="display: flex; gap: 5px;">
+                    <button class="btn btn-sm btn-secondary" onclick="inventoryPreviousPage()" ${inventoryCurrentPage === 1 ? 'disabled' : ''}>
+                        上一页
+                    </button>
+                    <button class="btn btn-sm btn-secondary" onclick="inventoryNextPage()" ${inventoryCurrentPage === totalPages || totalPages === 0 ? 'disabled' : ''}>
+                        下一页
+                    </button>
+                    <select class="form-control form-control-sm" onchange="changeInventoryPageSize(this.value)">
+                        <option value="10" ${inventoryPageSize === 10 ? 'selected' : ''}>10条/页</option>
+                        <option value="20" ${inventoryPageSize === 20 ? 'selected' : ''}>20条/页</option>
+                        <option value="50" ${inventoryPageSize === 50 ? 'selected' : ''}>50条/页</option>
+                    </select>
+                </div>
+            </div>
+        `;
+        
+        paginationContainer.innerHTML = paginationHTML;
+    }
+    
+    function inventoryPreviousPage() {
+        if (inventoryCurrentPage > 1) {
+            inventoryCurrentPage--;
+            displayInventoryData();
+        }
+    }
+    
+    function inventoryNextPage() {
+        const totalPages = Math.ceil(filteredData.length / inventoryPageSize);
+        if (inventoryCurrentPage < totalPages) {
+            inventoryCurrentPage++;
+            displayInventoryData();
+        }
+    }
+    
+    function changeInventoryPageSize(size) {
+        inventoryPageSize = parseInt(size);
+        inventoryCurrentPage = 1; // 重置到第一页
+        displayInventoryData();
+    }
+    
+    function sortTable(column) {
+        if (currentSortColumn === column) {
+            // 切换排序方向
+            currentSortDirection = currentSortDirection === 'asc' ? 'desc' : 'asc';
+        } else {
+            currentSortColumn = column;
+            currentSortDirection = 'asc';
+        }
+        
+        // 更新表头样式
+        document.querySelectorAll('th.sortable').forEach(th => {
+            th.classList.remove('sorted-asc', 'sorted-desc');
+        });
+        
+        const currentTh = document.querySelector(`th[data-column="${column}"]`);
+        if (currentTh) {
+            currentTh.classList.add(`sorted-${currentSortDirection}`);
+        }
+        
+        displayInventoryData();
+    }
+    
+    function exportToCSV() {
+        // 使用API导出
+        const shelfFilter = document.getElementById('filter-shelf').value;
+        const categoryFilter = document.getElementById('filter-category').value;
+        const modelFilter = document.getElementById('filter-model').value;
+        
+        let url = '/api/export/csv';
+        const params = [];
+        
+        if (shelfFilter) params.push(`shelf=${encodeURIComponent(shelfFilter)}`);
+        if (categoryFilter) params.push(`category=${encodeURIComponent(categoryFilter)}`);
+        if (modelFilter) params.push(`model=${encodeURIComponent(modelFilter)}`);
+        
+        if (params.length > 0) {
+            url += '?' + params.join('&');
+        }
+        
+        window.open(url, '_blank');
+    }
+    
+    function exportToExcel() {
+        // 使用API导出
+        const shelfFilter = document.getElementById('filter-shelf').value;
+        const categoryFilter = document.getElementById('filter-category').value;
+        const modelFilter = document.getElementById('filter-model').value;
+        
+        let url = '/api/export/excel';
+        const params = [];
+        
+        if (shelfFilter) params.push(`shelf=${encodeURIComponent(shelfFilter)}`);
+        if (categoryFilter) params.push(`category=${encodeURIComponent(categoryFilter)}`);
+        if (modelFilter) params.push(`model=${encodeURIComponent(modelFilter)}`);
+        
+        if (params.length > 0) {
+            url += '?' + params.join('&');
+        }
+        
+        window.open(url, '_blank');
+    }
+    
+    async function loadOperationLogs() {
+        try {
+            const response = await fetch('/api/logs?page=1&page_size=100');
+            const result = await response.json();
+            
+            if (result.error) {
+                showMessage('加载日志失败: ' + result.error, 'error');
+                return;
+            }
+            
+            // 从新的数据结构中获取日志数组
+            operationLogs = result.data || [];
+            filteredOperationLogs = [...operationLogs];
+            
+            displayOperationLogs(filteredOperationLogs);
+        } catch (error) {
+            showMessage('加载日志失败', 'error');
+        }
+    }
+    
+    function applyLogFilters() {
+        const typeFilter = document.getElementById('filter-log-type').value;
+        const startTimeFilter = document.getElementById('filter-log-start-time').value;
+        const endTimeFilter = document.getElementById('filter-log-end-time').value;
+        const keywordFilter = document.getElementById('filter-log-keyword').value.toLowerCase();
+        
+        filteredOperationLogs = operationLogs.filter(log => {
+            // 操作类型筛选
+            if (typeFilter) {
+                if (typeFilter === '管理员操作') {
+                    // 匹配数据库中的所有管理员操作类型
+                    if (!log.type.startsWith('管理员')) {
+                        return false;
+                    }
+                } else if (log.type !== typeFilter) {
+                    return false;
+                }
+            }
+            
+            // 时间段筛选
+            if (startTimeFilter || endTimeFilter) {
+                // 将日志时间转换为Date对象
+                const logTime = new Date(log.timestamp);
+                
+                // 开始时间筛选
+                if (startTimeFilter) {
+                    const startTime = new Date(startTimeFilter);
+                    if (logTime < startTime) {
+                        return false;
+                    }
+                }
+                
+                // 结束时间筛选
+                if (endTimeFilter) {
+                    const endTime = new Date(endTimeFilter);
+                    // 添加一天的时间，以便包含结束日期的所有时间
+                    endTime.setDate(endTime.getDate() + 1);
+                    if (logTime >= endTime) {
+                        return false;
+                    }
+                }
+            }
+            
+            // 关键词筛选
+            if (keywordFilter) {
+                const searchString = `${log.shelf} ${log.category} ${log.model} ${log.timestamp}`.toLowerCase();
+                if (!searchString.includes(keywordFilter)) {
+                    return false;
+                }
+            }
+            
+            return true;
+        });
+        
+        displayOperationLogs(filteredOperationLogs);
+        updateStatus(`日志筛选结果: ${filteredOperationLogs.length} 条记录`);
+    }
+    
+    function clearLogFilters() {
+        document.getElementById('filter-log-type').value = '';
+        document.getElementById('filter-log-start-time').value = '';
+        document.getElementById('filter-log-end-time').value = '';
+        document.getElementById('filter-log-keyword').value = '';
+        
+        filteredOperationLogs = [...operationLogs];
+        displayOperationLogs(filteredOperationLogs);
+        updateStatus(`已清除日志筛选，显示全部 ${operationLogs.length} 条记录`);
+    }
+    
+    function exportLogsToCSV() {
+        if (filteredOperationLogs.length === 0) {
+            showMessage('没有可导出的日志数据', 'warning');
+            return;
+        }
+        
+        // 获取当前筛选条件
+        const typeFilter = document.getElementById('filter-log-type').value;
+        const startTimeFilter = document.getElementById('filter-log-start-time').value;
+        const endTimeFilter = document.getElementById('filter-log-end-time').value;
+        const keywordFilter = document.getElementById('filter-log-keyword').value.toLowerCase();
+        
+        // 构造文件名后缀（包含筛选条件）
+        let fileNameSuffix = '';
+        if (typeFilter) fileNameSuffix += `_${typeFilter}`;
+        if (startTimeFilter) fileNameSuffix += `_${startTimeFilter.replace(/:/g, '-')}`;
+        if (endTimeFilter) fileNameSuffix += `_${endTimeFilter.replace(/:/g, '-')}`;
+        if (keywordFilter) fileNameSuffix += `_${keywordFilter}`;
+        
+        // 构造CSV内容
+        let csvContent = '操作时间,操作类型,货架,类别,型号,数量,备注\n';
+        
+        filteredOperationLogs.forEach(log => {
+            const row = [
+                log.timestamp,
+                log.type,
+                log.shelf,
+                log.category,
+                log.model,
+                log.quantity,
+                log.remark || ''
+            ].map(item => `"${item}"`).join(',');
+            
+            csvContent += row + '\n';
+        });
+        
+        // 创建并下载CSV文件
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        
+        link.setAttribute('href', url);
+        link.setAttribute('download', `操作记录_${new Date().toLocaleDateString()}${fileNameSuffix}.csv`);
+        link.style.visibility = 'hidden';
+        
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+    
+    function displayOperationLogs(logs) {
+        const container = document.getElementById('operation-logs');
+        container.innerHTML = '';
+        
+        if (!logs || logs.length === 0) {
+            container.innerHTML = '<p style="color: #7f8c8d; text-align: center;">暂无操作记录</p>';
+            updateLogsPagination();
+            return;
+        }
+        
+        // 计算分页数据
+        const startIndex = (logsCurrentPage - 1) * logsPageSize;
+        const endIndex = startIndex + logsPageSize;
+        const paginatedLogs = logs.slice(startIndex, endIndex);
+        
+        // 创建屏幕显示的操作记录（列表形式）
+        let html = '';
+        paginatedLogs.forEach(log => {
+            html += `
+                <div class="operation-log">
+                    <div class="operation-time">${log.timestamp}</div>
+                    <div class="operation-desc">
+                        <span class="${log.type === '入库' ? 'inbound' : 'outbound'}">
+                            ${log.type}
+                        </span>
+                        ${log.shelf}/${log.category}/${log.model} x${log.quantity}
+                        ${log.remark ? `<span style="margin-left: 10px; color: #7f8c8d; font-size: 0.9em;">(${log.remark})</span>` : ''}
+                    </div>
+                </div>
+            `;
+        });
+        
+        // 创建打印用的操作记录表（表格形式）
+        let tableHtml = `
+            <table class="operation-log-table" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>操作时间</th>
+                        <th>操作类型</th>
+                        <th>货架</th>
+                        <th>类别</th>
+                        <th>型号</th>
+                        <th>数量</th>
+                        <th>备注</th>
+                    </tr>
+                </thead>
+                <tbody>
+        `;
+        
+        paginatedLogs.forEach(log => {
+            tableHtml += `
+                <tr>
+                    <td>${log.timestamp}</td>
+                    <td>${log.type}</td>
+                    <td>${log.shelf}</td>
+                    <td>${log.category}</td>
+                    <td>${log.model}</td>
+                    <td>${log.quantity}</td>
+                    <td>${log.remark || ''}</td>
+                </tr>
+            `;
+        });
+        
+        tableHtml += `
+                </tbody>
+            </table>
+        `;
+        
+        // 将两种显示方式都添加到容器中
+        container.innerHTML = html + tableHtml;
+        
+        // 更新分页控件
+        updateLogsPagination();
+    }
+    
+    function updateLogsPagination() {
+        const totalPages = Math.ceil(filteredOperationLogs.length / logsPageSize);
+        const paginationContainer = document.getElementById('logs-pagination');
+        
+        let paginationHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+                <div>
+                    显示 ${((logsCurrentPage - 1) * logsPageSize) + 1} 到 ${Math.min(logsCurrentPage * logsPageSize, filteredOperationLogs.length)} 条，共 ${filteredOperationLogs.length} 条记录
+                </div>
+                <div style="display: flex; gap: 5px;">
+                    <button class="btn btn-sm btn-secondary" onclick="logsPreviousPage()" ${logsCurrentPage === 1 ? 'disabled' : ''}>
+                        上一页
+                    </button>
+                    <button class="btn btn-sm btn-secondary" onclick="logsNextPage()" ${logsCurrentPage === totalPages || totalPages === 0 ? 'disabled' : ''}>
+                        下一页
+                    </button>
+                    <select class="form-control form-control-sm" onchange="changeLogsPageSize(this.value)">
+                        <option value="10" ${logsPageSize === 10 ? 'selected' : ''}>10条/页</option>
+                        <option value="20" ${logsPageSize === 20 ? 'selected' : ''}>20条/页</option>
+                        <option value="50" ${logsPageSize === 50 ? 'selected' : ''}>50条/页</option>
+                    </select>
+                </div>
+            </div>
+        `;
+        
+        paginationContainer.innerHTML = paginationHTML;
+    }
+    
+    function logsPreviousPage() {
+        if (logsCurrentPage > 1) {
+            logsCurrentPage--;
+            displayOperationLogs(filteredOperationLogs);
+        }
+    }
+    
+    function logsNextPage() {
+        const totalPages = Math.ceil(filteredOperationLogs.length / logsPageSize);
+        if (logsCurrentPage < totalPages) {
+            logsCurrentPage++;
+            displayOperationLogs(filteredOperationLogs);
+        }
+    }
+    
+    function changeLogsPageSize(size) {
+        logsPageSize = parseInt(size);
+        logsCurrentPage = 1; // 重置到第一页
+        displayOperationLogs(filteredOperationLogs);
+    }
+    
+    function printReport() {
+        // 保存当前分页状态
+        const savedInventoryPage = inventoryCurrentPage;
+        const savedInventoryPageSize = inventoryPageSize;
+        const savedLogsPage = logsCurrentPage;
+        const savedLogsPageSize = logsPageSize;
+        
+        // 临时设置为显示所有数据
+        inventoryCurrentPage = 1;
+        inventoryPageSize = filteredData.length;
+        logsCurrentPage = 1;
+        logsPageSize = filteredOperationLogs.length;
+        
+        // 重新显示所有数据
+        displayInventoryData();
+        displayOperationLogs(filteredOperationLogs);
+        
+        // 克隆打印内容，确保所有内容都能打印
+        const printContent = document.getElementById('print-content').cloneNode(true);
+        
+        // 创建打印窗口
+        const printWindow = window.open('', '', 'width=800,height=600');
+        
+        // 向打印窗口添加内容
+        printWindow.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>库存管理系统 - 库存报表</title>
+                <style>
+                    /* 打印样式 */
+                    @media print {
+                        body {
+                            font-family: 'Microsoft YaHei', 'SimHei', Arial, sans-serif;
+                            margin: 0;
+                            padding: 20px;
+                            background-color: #ffffff;
+                        }
+                        
+                        /* 页面标题样式 */
+                        h1, h2, h3, h4, h5, h6 {
+                            color: #2c3e50;
+                            margin-bottom: 15px;
+                            page-break-after: avoid;
+                        }
+                        
+                        /* 确保表格在打印时不会被截断 */
+                        table {
+                            page-break-inside: avoid;
+                            border-collapse: collapse;
+                            width: 100%;
+                            margin-bottom: 20px;
+                        }
+                        
+                        /* 表格样式美化 */
+                        th {
+                            background-color: #3498db;
+                            color: #ffffff;
+                            padding: 10px;
+                            text-align: left;
+                            font-weight: bold;
+                        }
+                        
+                        td {
+                            padding: 8px;
+                            border-bottom: 1px solid #ddd;
+                        }
+                        
+                        tr:nth-child(even) {
+                            background-color: #f8f9fa;
+                        }
+                        
+                        /* 确保div在打印时不会被截断 */
+                        div {
+                            page-break-inside: avoid;
+                        }
+                        
+                        /* 隐藏所有按钮，包括分页按钮 */
+                        .btn {
+                            display: none;
+                        }
+                        
+                        /* 隐藏分页控件 */
+                        #inventory-pagination, #logs-pagination {
+                            display: none;
+                        }
+                        
+                        /* 移除操作记录容器的固定高度和滚动条，确保所有内容都能打印 */
+                        #operation-logs,
+                        #operation-logs ~ div {
+                            max-height: none !important;
+                            overflow: visible !important;
+                        }
+                        
+                        /* 移除操作记录wrapper容器的固定高度和滚动条 */
+                        div[style*="max-height: 400px"] {
+                            max-height: none !important;
+                            overflow: visible !important;
+                        }
+                        
+                        /* 操作记录卡片样式 */
+                        .card {
+                            border: 1px solid #ccc;
+                            border-radius: 8px;
+                            padding: 15px;
+                            margin-bottom: 20px;
+                            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+                        }
+                        
+                        .card-title {
+                            font-size: 18px;
+                            font-weight: bold;
+                            color: #2c3e50;
+                            margin-bottom: 15px;
+                            border-bottom: 2px solid #3498db;
+                            padding-bottom: 8px;
+                        }
+                        
+                        /* 操作记录列表样式 */
+                        .operation-log {
+                            padding: 12px;
+                            border-left: 4px solid #3498db;
+                            background-color: #fafafa;
+                            margin-bottom: 10px;
+                            border-radius: 4px;
+                        }
+                        
+                        .operation-log .operation-time {
+                            color: #7f8c8d;
+                            font-size: 12px;
+                            margin-bottom: 5px;
+                        }
+                        
+                        .operation-log .operation-desc {
+                            color: #333;
+                            font-size: 14px;
+                        }
+                        
+                        .operation-log .operation-desc .inbound {
+                            color: #27ae60;
+                            font-weight: bold;
+                            padding: 2px 6px;
+                            border-radius: 4px;
+                            background-color: #d5f4e6;
+                        }
+                        
+                        .operation-log .operation-desc .outbound {
+                            color: #e74c3c;
+                            font-weight: bold;
+                            padding: 2px 6px;
+                            border-radius: 4px;
+                            background-color: #fadbd8;
+                        }
+                        
+                        /* 表格中的操作类型颜色标识 */
+                        .operation-log-table td:nth-child(2):contains('入库') {
+                            color: #27ae60;
+                            font-weight: bold;
+                        }
+                        
+                        .operation-log-table td:nth-child(2):contains('出库') {
+                            color: #e74c3c;
+                            font-weight: bold;
+                        }
+                        
+                        /* 操作记录表格打印样式 */
+                        .operation-log-table {
+                            display: table !important;
+                            border-collapse: collapse;
+                            width: 100%;
+                            margin-bottom: 20px;
+                        }
+                        
+                        .operation-log-table th {
+                            background-color: #3498db;
+                            color: #ffffff;
+                            padding: 10px;
+                            text-align: left;
+                            font-weight: bold;
+                        }
+                        
+                        .operation-log-table td {
+                            padding: 8px;
+                            border-bottom: 1px solid #ddd;
+                        }
+                        
+                        .operation-log-table tr:nth-child(even) {
+                            background-color: #f8f9fa;
+                        }
+                        
+                        /* 隐藏列表形式的操作记录，只显示表格形式 */
+                        .operation-log {
+                            display: none;
+                        }
+                        
+                        /* 确保筛选部分在打印时隐藏 */
+                        .log-filter-section {
+                            display: none;
+                        }
+                    }
+                    
+                    /* 屏幕样式 */
+                    body {
+                        font-family: Arial, sans-serif;
+                        margin: 0;
+                        padding: 20px;
+                    }
+                    
+                    /* 确保表格宽度适合页面 */
+                    table {
+                        width: 100%;
+                        border-collapse: collapse;
+                    }
+                    
+                    /* 表格边框样式 */
+                    th, td {
+                        border: 1px solid #ddd;
+                        padding: 8px;
+                        text-align: left;
+                    }
+                    
+                    /* 表格标题样式 */
+                    th {
+                        background-color: #f2f2f2;
+                    }
+                    
+                    /* 卡片样式 */
+                    .card {
+                        margin-bottom: 20px;
+                        border: 1px solid #ddd;
+                        border-radius: 4px;
+                        padding: 20px;
+                    }
+                    
+                    /* 统计概览网格样式 */
+                    .stats-grid {
+                        display: grid;
+                        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                        gap: 15px;
+                        margin-bottom: 20px;
+                    }
+                    
+                    /* 统计卡片样式 */
+                    .stat-card {
+                        background-color: #f2f2f2;
+                        border-radius: 4px;
+                        padding: 15px;
+                        text-align: center;
+                    }
+                    
+                    /* 统计标签样式 */
+                    .stat-label {
+                        font-size: 14px;
+                        color: #666;
+                        margin-bottom: 5px;
+                    }
+                    
+                    /* 统计数值样式 */
+                    .stat-value {
+                        font-size: 24px;
+                        color: #2c3e50;
+                        font-weight: bold;
+                    }
+                    
+                    /* 筛选区域样式 */
+                    .filter-section {
+                        margin-bottom: 20px;
+                    }
+                    
+                    /* 筛选行样式 */
+                    .filter-row {
+                        display: flex;
+                        gap: 15px;
+                        flex-wrap: wrap;
+                        margin-bottom: 10px;
+                    }
+                    
+                    /* 筛选组样式 */
+                    .filter-group {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 5px;
+                    }
+                    
+                    /* 表单控制样式 */
+                    .form-control {
+                        padding: 8px;
+                        border: 1px solid #ddd;
+                        border-radius: 4px;
+                        width: 200px;
+                    }
+                    
+                    /* 按钮样式 */
+                    .btn {
+                        padding: 8px 15px;
+                        border: none;
+                        border-radius: 4px;
+                        cursor: pointer;
+                        font-size: 14px;
+                    }
+                    
+                    /* 按钮成功样式 */
+                    .btn-success {
+                        background-color: #27ae60;
+                        color: white;
+                    }
+                    
+                    /* 按钮成功悬停样式 */
+                    .btn-success:hover {
+                        background-color: #229954;
+                    }
+                    
+                    /* 警告样式 */
+                    .alert {
+                        padding: 10px;
+                        border-radius: 4px;
+                        margin-bottom: 20px;
+                    }
+                    
+                    /* 警告错误样式 */
+                    .alert-error {
+                        background-color: #f2dede;
+                        color: #a94442;
+                        border: 1px solid #ebccd1;
+                    }
+                    
+                    /* 卡片标题样式 */
+                    .card-title {
+                        font-size: 18px;
+                        color: #2c3e50;
+                        margin-bottom: 15px;
+                        font-weight: bold;
+                    }
+                </style>
+            </head>
+            <body>
+                <h1>库存管理系统 - 库存报表</h1>
+                <p>生成时间: ${new Date().toLocaleString('zh-CN')}</p>
+                <hr>
+                ${printContent.outerHTML}
+            </body>
+            </html>
+        `);
+        
+        // 关闭文档写入流
+        printWindow.document.close();
+        
+        // 等待文档加载完成后打印
+        printWindow.onload = function() {
+            printWindow.print();
+            // 打印完成后关闭窗口
+            printWindow.close();
+            
+            // 恢复原来的分页状态
+            inventoryCurrentPage = savedInventoryPage;
+            inventoryPageSize = savedInventoryPageSize;
+            logsCurrentPage = savedLogsPage;
+            logsPageSize = savedLogsPageSize;
+            
+            // 重新显示原来的分页数据
+            displayInventoryData();
+            displayOperationLogs(filteredOperationLogs);
+        };
+    }
+    
+    // 页面加载时获取数据
+    document.addEventListener('DOMContentLoaded', function() {
+        loadInventoryData();
+        loadOperationLogs();
+    });
+</script>
+{% endblock %}
+
+{% block content %}
+    <div id="print-content">
+        <h1 style="margin-bottom: 20px; color: #2c3e50;">统计报表</h1>
+        
+        {% if error %}
+            <div class="alert alert-error">{{ error }}</div>
+        {% endif %}
+        
+        <!-- 统计概览 -->
+        <div class="card">
+            <div class="card-title">统计概览</div>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-label">物品总数</div>
+                    <div class="stat-value" id="total-items">0</div>
+                </div>
+                
+                <div class="stat-card">
+                    <div class="stat-label">总库存量</div>
+                    <div class="stat-value" id="total-quantity">0</div>
+                </div>
+                
+                <div class="stat-card">
+                    <div class="stat-label">货架数量</div>
+                    <div class="stat-value" id="unique-shelves">0</div>
+                </div>
+                
+                <div class="stat-card">
+                    <div class="stat-label">类别数量</div>
+                    <div class="stat-value" id="unique-categories">0</div>
+                </div>
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-top: 15px;">
+                <button class="btn" onclick="loadInventoryData()">🔄 刷新数据</button>
+                <button class="btn btn-success" onclick="exportToCSV()">📥 导出CSV</button>
+                <button class="btn btn-success" onclick="exportToExcel()">📊 导出Excel</button>
+                <button class="btn" onclick="printReport()">🖨️ 打印报表</button>
+            </div>
+        </div>
+        
+        <!-- 数据筛选 -->
+        <div class="card">
+            <div class="card-title">数据筛选</div>
+            
+            <div class="filter-section">
+                <div class="filter-row">
+                    <div class="filter-group">
+                        <label for="filter-shelf">货架:</label>
+                        <select id="filter-shelf" class="form-control">
+                            <option value="">全部货架</option>
+                        </select>
+                    </div>
+                    
+                    <div class="filter-group">
+                        <label for="filter-category">类别:</label>
+                        <select id="filter-category" class="form-control">
+                            <option value="">全部类别</option>
+                        </select>
+                    </div>
+                    
+                    <div class="filter-group">
+                        <label for="filter-model">型号:</label>
+                        <input type="text" id="filter-model" class="form-control" placeholder="输入型号关键字">
+                    </div>
+                </div>
+                
+                <div style="display: flex; gap: 10px;">
+                    <button class="btn" onclick="applyFilters()">🔍 应用筛选</button>
+                    <button class="btn" onclick="clearFilters()">🔄 清除筛选</button>
+                </div>
+            </div>
+            
+            <!-- 库存表格 -->
+            <div class="table-wrapper">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th class="sortable" data-column="shelf" onclick="sortTable('shelf')">货架</th>
+                            <th class="sortable" data-column="category" onclick="sortTable('category')">类别</th>
+                            <th class="sortable" data-column="model" onclick="sortTable('model')">型号</th>
+                            <th class="sortable" data-column="quantity" onclick="sortTable('quantity')">数量</th>
+                            <th>描述</th>
+                            <th class="sortable" data-column="created_time" onclick="sortTable('created_time')">创建时间</th>
+                        </tr>
+                    </thead>
+                    <tbody id="inventory-tbody">
+                        <tr>
+                            <td colspan="6" style="text-align: center; color: #7f8c8d; padding: 20px;">
+                                加载中...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- 库存分页控件 -->
+            <div id="inventory-pagination"></div>
+        </div>
+        
+        <!-- 操作日志 -->
+        <div class="card">
+            <div class="card-title">最近操作记录</div>
+            
+            <!-- 日志筛选 -->
+            <div class="log-filter-section">
+                <div class="log-filter-row">
+                    <div class="log-filter-group">
+                        <label for="filter-log-type">操作类型:</label>
+                        <select id="filter-log-type" class="form-control">
+                            <option value="">全部类型</option>
+                            <option value="入库">入库</option>
+                            <option value="出库">出库</option>
+                            <option value="管理员操作">管理员操作</option>
+                        </select>
+                    </div>
+                    
+                    <div class="log-filter-group">
+                        <label for="filter-log-start-time">开始时间:</label>
+                        <input type="datetime-local" id="filter-log-start-time" class="form-control">
+                    </div>
+                    
+                    <div class="log-filter-group">
+                        <label for="filter-log-end-time">结束时间:</label>
+                        <input type="datetime-local" id="filter-log-end-time" class="form-control">
+                    </div>
+                    
+                    <div class="log-filter-group">
+                        <label for="filter-log-keyword">关键词:</label>
+                        <input type="text" id="filter-log-keyword" class="form-control" placeholder="输入关键词">
+                    </div>
+                </div>
+                
+                <div style="display: flex; gap: 10px;">
+                    <button class="btn" onclick="applyLogFilters()">🔍 应用筛选</button>
+                    <button class="btn" onclick="clearLogFilters()">🔄 清除筛选</button>
+                    <button class="btn" onclick="loadOperationLogs()">🔄 刷新日志</button>
+                    <button class="btn btn-success" onclick="exportLogsToCSV()">📥 导出CSV</button>
+                </div>
+            </div>
+            
+            <div style="max-height: 400px; overflow-y: auto; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px;">
+                <div id="operation-logs">
+                    <div style="text-align: center; color: #7f8c8d; padding: 20px;">
+                        加载中...
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 操作记录分页控件 -->
+            <div id="logs-pagination"></div>
+        </div>
+    </div>
+{% endblock %}
+
